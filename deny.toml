@@ -9,7 +9,7 @@ yanked = "deny"
 
 [licenses]
 # Each license that a library uses and that GPL-3.0-or-later accepts.
-allow = ["Apache-2.0", "GPL-3.0-or-later", "MIT"]
+allow = ["Apache-2.0", "GPL-3.0-or-later", "MIT", "Unicode-3.0"]
 
 [bans]
 multiple-versions = "deny"

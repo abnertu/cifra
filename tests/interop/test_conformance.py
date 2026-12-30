@@ -442,10 +442,28 @@ class LoginBusTest(DaemonTest):
         self.start_bus()
 
     def test_login_bus_refused(self) -> None:
-        result = self.run_daemon()
+        address = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+        link = self.home / "link"
+        link.symlink_to(address.removeprefix("unix:path=").partition(",")[0])
+        # The names of the bus, and addresses that name no socket file to compare.
+        for name in (
+            address,
+            f"unix:path={link}",
+            f"{address};{address}",
+            "unix:abstract=/tmp/nobody",
+            None,
+        ):
+            del os.environ["DBUS_SESSION_BUS_ADDRESS"]
+            if name is not None:
+                os.environ["DBUS_SESSION_BUS_ADDRESS"] = name
 
-        self.assertEqual(result.returncode, 4, result.stderr)
-        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+            with self.subTest(name):
+                result = self.run_daemon()
+
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+
+            os.environ["DBUS_SESSION_BUS_ADDRESS"] = address
 
 
 if __name__ == "__main__":

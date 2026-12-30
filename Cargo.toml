@@ -14,10 +14,14 @@ operculum-crypto = { path = "crates/crypto" }
 
 aes = { version = "0.9.4", features = ["zeroize"] }
 cbc = { version = "0.2.1", features = ["alloc", "zeroize"] }
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 crypto-bigint = { version = "0.7.12", default-features = false, features = ["zeroize"] }
 getrandom = "0.4.4"
 hkdf = "0.13.0"
+rustix = { version = "1.1.7", features = ["process"] }
 sha2 = { version = "0.11.3", features = ["zeroize"] }
+tokio = { version = "1.55.1", features = ["macros", "rt", "signal", "sync"] }
+zbus = { version = "6.11.1", default-features = false, features = ["proxy", "service", "tokio"] }
 zeroize = "1.9.2"
 
 [workspace.lints.rust]
