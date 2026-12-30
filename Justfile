@@ -11,6 +11,7 @@ check:
 # Format each file and apply the safe lint fixes. Run it in `nix develop`, or run `nix fmt`.
 fmt:
     cargo fmt --all
+    python3 scripts/blank-lines.py --fix tests
     ruff check --fix --exit-zero .
     ruff format .
     nixfmt flake.nix
@@ -18,3 +19,8 @@ fmt:
     yamlfmt .github .yamlfmt .yamllint.yml
     taplo fmt
     just --unstable --fmt
+
+# Run one file of the interop tests against a debug build, such as `just interop clients`. Run it in `nix develop`.
+interop name *options:
+    cargo build
+    TEST_DAEMON="{{ justfile_directory() }}/target/debug/operculumd --ephemeral" python3 -B tests/interop/test_{{ name }}.py {{ options }}

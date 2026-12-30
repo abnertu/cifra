@@ -33,6 +33,24 @@
         pkgs.yamllint
       ];
 
+      # The Python of the interop tests.
+      interopPython =
+        pkgs:
+        pkgs.python3.withPackages (python: [
+          python.cryptography
+          python.jeepney
+          python.secretstorage
+        ]);
+
+      # The real clients that the interop tests run.
+      interopTools = pkgs: [
+        (interopPython pkgs)
+        pkgs.dbus
+        pkgs.gitFull
+        pkgs.libsecret
+        pkgs.systemd
+      ];
+
       # A change to a document then builds no crate.
       rustSource =
         let
@@ -71,6 +89,18 @@
               ${script}
               touch "$out"
             '';
+          # Run one file of the interop tests against the daemon on a private bus.
+          interop =
+            name:
+            pkgs.runCommand "operculum-${name}"
+              {
+                nativeBuildInputs = interopTools pkgs;
+                TEST_DAEMON = "${operculum}/bin/operculumd --ephemeral";
+              }
+              ''
+                python -B ${./tests/interop}/test_${builtins.replaceStrings [ "-" ] [ "_" ] name}.py --verbose
+                touch "$out"
+              '';
         in
         {
           # The build runs the unit tests.
@@ -88,9 +118,26 @@
             installPhase = ''touch "$out"'';
           });
 
+          clients = interop "clients";
+          conformance = interop "conformance";
+          # The race needs a second core, and the builders of Nix have it.
+          first-call = interop "first-call";
+
+          python-types =
+            pkgs.runCommand "operculum-python-types"
+              {
+                nativeBuildInputs = [ pkgs.pyright ];
+              }
+              ''
+                cd ${self}
+                pyright --pythonpath ${interopPython pkgs}/bin/python
+                touch "$out"
+              '';
+
           source-format = sourceCheck "source-format" ''
             cargo fmt --all --check
             ruff format --no-cache --check .
+            python scripts/blank-lines.py tests
             nixfmt --check flake.nix
             rumdl fmt --no-cache --check .
             yamlfmt -lint .github .yamlfmt .yamllint.yml
@@ -122,12 +169,16 @@
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          packages = sourceTools pkgs ++ [
-            pkgs.clippy
-            pkgs.git-cliff
-            pkgs.rust-analyzer
-            pkgs.rustc
-          ];
+          packages =
+            interopTools pkgs
+            ++ sourceTools pkgs
+            ++ [
+              pkgs.clippy
+              pkgs.git-cliff
+              pkgs.pyright
+              pkgs.rust-analyzer
+              pkgs.rustc
+            ];
         };
       });
     };
