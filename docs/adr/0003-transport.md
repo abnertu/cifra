@@ -1,0 +1,22 @@
+# 0003: Support both session algorithms with RustCrypto
+
+Status: accepted, 2026-12-30
+
+## Context
+
+The API defines two session algorithms: `plain` and `dh-ietf1024-sha256-aes128-cbc-pkcs7`. The second one needs a 1024-bit Diffie-Hellman exchange, HKDF, SHA-256 and AES-128 in CBC mode. libsodium has no CBC mode and no such group.
+
+## Options
+
+- **`plain` only.** A client such as `secret-tool` falls back to it. Each secret then crosses the bus as it is.
+- **RustCrypto.** The README files of `aes` and `crypto-bigint` name an audit. Those of `hkdf`, `sha2` and `cbc` name none.
+- **OpenSSL.** It adds a large C library to a daemon that reads the input of other programs.
+
+## Decision
+
+Support both algorithms, and use RustCrypto for the second one. The session encryption has no authentication, so it protects only against a passive capture of the bus. No secret on the disk depends on it.
+
+## Consequences
+
+- The [threat model](../threat-model.md) states the limit of the session encryption.
+- The clients must agree on the byte form of the shared secret. The implementation measures that form and records it here.

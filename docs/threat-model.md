@@ -1,0 +1,24 @@
+# Threat model
+
+This document states what the finished daemon protects and what it does not. The current build stores nothing.
+
+## Protected
+
+- **Secrets on the disk.** A person with a stolen disk, a leaked backup or another account needs the login password. Argon2id makes each guess expensive.
+- **Secrets in a crash.** After a crash, a power loss or a full disk, a store holds its old state or its new state.
+- **Secrets in the daemon.** They stay out of its logs, its arguments and its core dumps. The keys stay out of swap within the memory lock limit of the process.
+
+## Not protected
+
+- **Against a program of the same user.** While the keyring is open, each such program can ask for each secret. The Secret Service API has no access control. gnome-keyring, KWallet and oo7 have the same limit.
+- **Against the system.** Root, the kernel, the compositor and a person with access to the running machine can read the secrets.
+- **After the answer.** The daemon does not control the memory of a client, the buffers of the bus or the clipboard.
+- **In hibernation.** The image on the disk holds locked memory too.
+- **On a hostile bus.** The session encryption has no authentication. It hides a secret from a passive capture, and not from a program that controls the bus.
+- **With a weak password.** The keyring password is the login password.
+
+## Known exposures of the design
+
+- A file shows the item IDs, the times and a salted hash of each attribute pair. A list of likely attributes can match those hashes.
+- A person who can write the directory can put an older file back.
+- A password that `passwd` rejected can open a copy of the key file. Its key slot stays until the next unlock of the lock screen.
