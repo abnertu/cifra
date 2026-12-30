@@ -1,0 +1,21 @@
+# `just check` runs the parts that need no network. The workflow Check Advisories runs the rest.
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+# An unmaintained library gets no fix for a later fault.
+unmaintained = "all"
+yanked = "deny"
+
+[licenses]
+# Each license that a library uses and that GPL-3.0-or-later accepts.
+allow = ["Apache-2.0", "GPL-3.0-or-later", "MIT"]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-git = "deny"
+unknown-registry = "deny"

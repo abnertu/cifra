@@ -118,6 +118,18 @@
             installPhase = ''touch "$out"'';
           });
 
+          # The licenses, the sources and the duplicates of the dependencies.
+          dependencies = operculum.overrideAttrs (old: {
+            pname = "operculum-dependencies";
+            nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-deny ];
+            buildPhase = ''
+              cp ${./deny.toml} deny.toml
+              cargo deny --offline check bans licenses sources
+            '';
+            doCheck = false;
+            installPhase = ''touch "$out"'';
+          });
+
           clients = interop "clients";
           conformance = interop "conformance";
           # The race needs a second core, and the builders of Nix have it.
@@ -173,6 +185,7 @@
             interopTools pkgs
             ++ sourceTools pkgs
             ++ [
+              pkgs.cargo-deny
               pkgs.clippy
               pkgs.git-cliff
               pkgs.pyright

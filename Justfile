@@ -24,3 +24,7 @@ fmt:
 interop name *options:
     cargo build
     TEST_DAEMON="{{ justfile_directory() }}/target/debug/operculumd --ephemeral" python3 -B tests/interop/test_{{ name }}.py {{ options }}
+
+# Compare the dependencies with the advisories of RustSec. It needs the network. Run it in `nix develop`.
+advisories:
+    cargo deny check advisories
