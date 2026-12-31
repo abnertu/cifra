@@ -407,7 +407,8 @@ mod tests {
         .await;
         let mut created = login.receive_signal("ItemCreated").await.unwrap();
 
-        directory.arm(Some(Fault::Next("rename", Errno::NOSPC)));
+        // The rename of the older file fails first, and only the second one refuses the change.
+        directory.arm(Some(Fault::Each("rename", Errno::NOSPC)));
         let error = create(&login, &session, "lost").await.unwrap_err();
         assert!(error.to_string().contains("no space"), "{error}");
         assert_eq!(count(&login).await, 0);

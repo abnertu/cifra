@@ -22,6 +22,7 @@ mod tests {
 
     const TIME: u64 = 1_767_225_600;
     const LOGIN: &str = "login.collection";
+    const PREV: &str = "login.collection.prev";
     const KEY_FILES: [&str; 2] = ["keys", "keys.copy"];
 
     fn password(text: &str) -> Guarded {
@@ -172,6 +173,7 @@ mod tests {
             for fault in faults {
                 let (directory, value, result) = run(Some(fault));
                 let failed = directory.failed();
+                let failed_history = directory.failed_history();
                 match &result {
                     // A count alone is no fault. Each other success hides one.
                     Ok(()) => assert!(
@@ -182,7 +184,8 @@ mod tests {
                 }
 
                 // A cleanup that failed too leaves its file for the next write.
-                if failed.iter().all(|(call, _)| *call != "unlink") {
+                let mut all = failed.iter().chain(&failed_history);
+                if all.all(|(call, _)| *call != "unlink") {
                     assert_no_rest(&directory, fault);
                 }
 
@@ -253,6 +256,12 @@ mod tests {
         assert_eq!(files["keys"], files["keys.copy"]);
     }
 
+    /// The file before the last change is whole, and not newer than the current one.
+    fn assert_history(files: &Files) {
+        let generation = |name: &str| CollectionFile::parse(&files[name]).unwrap().generation();
+        assert!(generation(PREV) <= generation(LOGIN));
+    }
+
     /// The five changes, each with the content that it leaves.
     fn each_change(before: &Content) -> Vec<(ChangeOf, Content)> {
         let third = || (3, "third".to_owned(), b"third".to_vec());
@@ -307,6 +316,7 @@ mod tests {
         for (change, after) in each_change(&before) {
             let check = |state: &Files, returned: bool| {
                 assert_whole(state);
+                assert_history(state);
                 // The open key file reads the state, so no state needs a hash.
                 assert_eq!(state["keys"], files["keys"]);
                 assert_equal_key_files(state);
@@ -439,6 +449,30 @@ mod tests {
         });
     }
 
+    /// The result of a change whose fault can be in the history alone.
+    #[derive(Default)]
+    struct Outcome {
+        is_done: bool,
+        /// Whether the history is complete. `None` when the change had nothing to keep.
+        is_kept: Option<bool>,
+    }
+
+    /// Make one change, and take a fault of the history as an error too.
+    fn apply_all(
+        store: &Held,
+        login: &mut Collection,
+        outcome: &mut Outcome,
+        change: ChangeOf,
+        time: u64,
+    ) -> Result<(), Error> {
+        let (meta, secret) = (meta("third"), secret("third"));
+        let applied = store.apply(login, change(&meta, &secret), time)?;
+        outcome.is_done = true;
+        outcome.is_kept = applied.history.map(|kept| kept.is_ok());
+
+        applied.durable.map_err(Error::NotDurable)
+    }
+
     #[test]
     fn fault_at_each_point_of_a_change() {
         let (files, unlocked) = new_store();
@@ -446,16 +480,24 @@ mod tests {
         for (change, after) in each_change(&before) {
             fail(
                 &files,
-                |store| store.collection("login", &unlocked).unwrap(),
-                |store, login| apply(store, login, change),
-                |directory, mut login, result| {
+                |store| {
+                    (
+                        store.collection("login", &unlocked).unwrap(),
+                        Outcome::default(),
+                    )
+                },
+                |store, (login, outcome)| apply_all(store, login, outcome, change, TIME),
+                |directory, (mut login, outcome), result| {
                     let now = directory.files();
-                    if let Err(Error::NotDurable(_)) | Ok(()) = &result {
+                    assert_history(&now);
+                    if outcome.is_done {
                         assert!(content(&login) == after);
+                        // A fault of the history stops no change, and shows in its result.
+                        assert_eq!(outcome.is_kept == Some(true), now[PREV] == files[LOGIN]);
                     } else {
                         assert!(content(&login) == before);
-                        for (name, bytes) in &files {
-                            assert_eq!(now[name], *bytes, "{name}");
+                        for name in KEY_FILES.into_iter().chain([LOGIN]) {
+                            assert_eq!(now[name], files[name], "{name}");
                         }
 
                         apply(&hold(directory), &mut login, change).unwrap();
@@ -468,6 +510,43 @@ mod tests {
                     }
                 },
             );
+        }
+    }
+
+    #[test]
+    fn prev_has_the_bytes_before_a_change() {
+        let (files, unlocked) = new_store();
+        let later = TIME + 86_400;
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        let mut login = store.collection("login", &unlocked).unwrap();
+        let mut outcome = Outcome::default();
+        apply_all(
+            &store,
+            &mut login,
+            &mut outcome,
+            |_, _| Change::Remove(1),
+            TIME,
+        )
+        .unwrap();
+        assert_eq!(outcome.is_kept, Some(true));
+        assert!(directory.files()[PREV] == files[LOGIN]);
+        // A heal has no checked bytes of the file before it.
+        let losses: [fn(&FaultFs); 2] = [
+            |fs| fs.decay(LOGIN, |bytes| flip(bytes)),
+            |fs| fs.remove(LOGIN),
+        ];
+        for lose in losses {
+            lose(&directory);
+            let mut expected = directory.files();
+            store
+                .apply(&mut login, Change::Label("healed"), later)
+                .unwrap()
+                .durable
+                .unwrap();
+            let found = directory.files();
+            expected.insert(LOGIN.to_owned(), found[LOGIN].clone());
+            assert!(found == expected);
         }
     }
 

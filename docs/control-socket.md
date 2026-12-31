@@ -59,19 +59,24 @@ memory lock: ok | failed
 keys: whole (generation <g>, <n> slots) | refused (<reason>) | missing
 keys.copy: same | differs | refused (<reason>) | missing
 <name>.collection: locked | open | stopped (<reason>) | not served
+<name>.collection.prev: whole | above the current file | refused (<reason>)
 last write: none | ok | failed (<kind>) | not durable
+history: ok | failed (<kind>)
 healed: no | yes
 unsaved: no | yes (<kind>)
 last unlock: none | ok | wrong password | refused | resources | failed
 attention: <count>
 ```
 
-- A collection that is locked or open also shows its generation and the number of its items.
+- A collection that is locked or open also shows its generation and the number of its items. So does a whole file of the history.
+- `history` tells whether the last change kept the generation before it ([Durability](durability.md#the-history)). It goes back to `ok` with the next change that does.
 - `attention` counts the lines that need a person. These are:
   - A failed memory lock.
   - A key file that is refused or missing, and a `keys.copy` that is not `same`.
   - A stopped collection.
+  - A file of the history that is refused, or that is above the current file. The current file is then an old one.
   - A last write that is not `none` or `ok`.
+  - `history: failed`. The change itself is on the disk.
   - `healed: yes`. The daemon brought back a collection file or a key file that the disk lost.
   - `unsaved: yes`. A lock dropped changes that the disk does not have ([Durability](durability.md#before-the-memory-goes)).
 - A data directory without a store has no lines for its files.

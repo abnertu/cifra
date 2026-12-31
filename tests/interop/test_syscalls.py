@@ -65,14 +65,21 @@ class SystemCallTest(DurableTest):
         self.kill()
 
         calls = read_calls(trace)
-        first = calls.index(next(call for call in calls if ".login.collection.new" in call[2]))
-        create, write, sync, rename, last_sync = calls[first : first + 5]
-        self.assertEqual((create[0], write[0], write[1]), ("create", "write", create[1]))
-        self.assertEqual(sync[:2], ("fsync", create[1]))
-        self.assertEqual(
-            (rename[0], rename[2]), ("renameat", [".login.collection.new", "login.collection"])
-        )
-        self.assertEqual(last_sync[:2], ("fsync", rename[1]))
+        history, new = ".login.collection.history.new", ".login.collection.new"
+        first = calls.index(next(call for call in calls if history in call[2]))
+        # The older file comes first, and one sync of the directory serves both names.
+        for start, names in (
+            (first, [history, "login.collection.prev"]),
+            (first + 4, [new, "login.collection"]),
+        ):
+            create, write, sync, rename = calls[start : start + 4]
+            self.assertEqual((create[0], create[2]), ("create", names[:1]))
+            self.assertEqual(write[:2], ("write", create[1]))
+            self.assertEqual(sync[:2], ("fsync", create[1]))
+            self.assertEqual((rename[0], rename[2]), ("renameat", names))
+            directory = rename[1]
+
+        self.assertEqual(calls[first + 8][:2], ("fsync", directory))
 
     def test_a_password_change(self) -> None:
         self.kill()

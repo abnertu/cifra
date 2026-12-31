@@ -148,8 +148,12 @@ struct State {
     /// The disk before each call, from the first `arm` on. A long run without one keeps none.
     before: Option<Vec<Disk>>,
     fault: Option<Fault>,
-    /// Each call that failed, in order.
+    /// Each call that failed, in order, without those for the history.
     failed: Vec<(&'static str, Errno)>,
+    /// Each failed call for the history of a collection.
+    failed_history: Vec<(&'static str, Errno)>,
+    /// Whether the last file that got a name or lost one belongs to the history.
+    in_history: bool,
     /// The names that are a symbolic link.
     links: BTreeSet<String>,
     /// The names whose read ends early.
@@ -179,9 +183,20 @@ impl State {
             Some(Fault::Short(at, Some(error))) if at + 1 == place && name == "write" => error,
             _ => return Ok(()),
         };
-        self.failed.push((name, error));
+        if self.in_history {
+            self.failed_history.push((name, error));
+        } else {
+            self.failed.push((name, error));
+        }
 
         Err(error)
+    }
+
+    /// Count a call for a file.
+    fn call_for(&mut self, name: &'static str, file: &str) -> Result<(), Errno> {
+        self.in_history = file.contains(".history.") || file.contains(".collection.p");
+
+        self.call(name)
     }
 }
 
@@ -210,6 +225,7 @@ impl FaultFs {
         let mut state = self.state();
         state.before = Some(Vec::new());
         state.failed.clear();
+        state.failed_history.clear();
         state.fault = fault;
     }
 
@@ -218,9 +234,14 @@ impl FaultFs {
         self.state().before.clone().unwrap_or_default()
     }
 
-    /// Each call that failed, and its error.
+    /// Each call that failed, and its error, without the calls for the history.
     pub fn failed(&self) -> Vec<(&'static str, Errno)> {
         self.state().failed.clone()
+    }
+
+    /// Each failed call for the history of a collection.
+    pub fn failed_history(&self) -> Vec<(&'static str, Errno)> {
+        self.state().failed_history.clone()
     }
 
     pub fn disk(&self) -> Disk {
@@ -304,7 +325,7 @@ impl Vfs for FaultFs {
     fn read(&self, name: &str, cap: usize) -> Result<Option<Found>, Errno> {
         let mut state = self.state();
         let bad = state.bad.contains(name).then_some(Errno::IO);
-        let error = state.call("read").err().or(bad);
+        let error = state.call_for("read", name).err().or(bad);
         if state.links.contains(name) {
             return Ok(Some(Found::Other));
         }
@@ -337,7 +358,7 @@ impl Vfs for FaultFs {
 
     fn create(&self, name: &str) -> Result<Box<dyn NewFile>, Errno> {
         let mut state = self.state();
-        state.call("create")?;
+        state.call_for("create", name)?;
         if state.disk.live.contains_key(name) {
             return Err(Errno::EXIST);
         }
@@ -353,7 +374,7 @@ impl Vfs for FaultFs {
 
     fn rename(&self, from: &str, to: &str) -> Result<(), Errno> {
         let mut state = self.state();
-        state.call("rename")?;
+        state.call_for("rename", from)?;
         let file = state.disk.live.remove(from).ok_or(Errno::NOENT)?;
         state.disk.live.insert(to.to_owned(), file);
         state.disk.touch(file);
@@ -366,7 +387,7 @@ impl Vfs for FaultFs {
 
     fn unlink(&self, name: &str) -> Result<(), Errno> {
         let mut state = self.state();
-        state.call("unlink")?;
+        state.call_for("unlink", name)?;
 
         state.disk.live.remove(name).map(drop).ok_or(Errno::NOENT)
     }

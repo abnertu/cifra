@@ -13,10 +13,11 @@ use crate::error::Error;
 use crate::vfs::{Found, NewFile, RealFs, Stamp, Vfs};
 use crate::{
     Change, Collection, CollectionFile, KeyFile, LockedView, Reason, collection_file, envelope,
-    key_file, limits,
+    history, key_file, limits,
 };
 
-const SUFFIX: &str = ".collection";
+/// The end of the name of each collection file.
+pub const SUFFIX: &str = ".collection";
 
 /// One of the two key files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +58,13 @@ pub enum FileState {
         /// The slots of a key file or the items of a collection.
         count: usize,
     },
+    /// The file of the history is whole, and newer than the current file.
+    Above {
+        /// The count of the writes.
+        generation: u64,
+        /// The items of the collection.
+        count: usize,
+    },
     /// The key file that was not used has the bytes of the other one.
     Same,
     /// The key file that was not used is whole and has other bytes.
@@ -90,7 +98,7 @@ impl Report {
     pub fn describe(&self, good: &str) -> String {
         match self.state {
             FileState::Whole { generation, count } => {
-                let unit = if self.file.ends_with(SUFFIX) {
+                let unit = if self.file.contains(SUFFIX) {
                     "item"
                 } else {
                     "slot"
@@ -98,6 +106,10 @@ impl Report {
 
                 format!("{good} {}", numbers(generation, count, unit))
             }
+            FileState::Above { generation, count } => format!(
+                "above the current file {}",
+                numbers(generation, count, "item")
+            ),
             FileState::Same => "same".to_owned(),
             FileState::Differs => "differs".to_owned(),
             FileState::Missing => "missing".to_owned(),
@@ -278,7 +290,7 @@ impl NewStore {
 
 /// The directory of a store, to read from it.
 pub struct Store {
-    files: Box<dyn Vfs>,
+    pub(crate) files: Box<dyn Vfs>,
 }
 
 impl Store {
@@ -316,15 +328,15 @@ impl Store {
         Ok(Held(self))
     }
 
-    /// Run the checks without a key on each file: first both key files, then the collections in
-    /// the order of their names.
+    /// Run the checks without a key on each file: first both key files, then the collections and
+    /// then their history, each in the order of the names.
     ///
     /// # Errors
     ///
     /// Only a failed call of the system. A refused file is in its report.
     pub fn check(&self) -> Result<Vec<Report>, Error> {
         let (mut reports, store_id) = self.check_keys()?;
-        reports.extend(self.check_collections(|name, bytes| {
+        let check = |name: &str, bytes: &[u8]| {
             let file = CollectionFile::parse(bytes)?;
             // Without a key file, nothing tells the ID of the store.
             let store_id = store_id.as_ref().unwrap_or(file.store_id());
@@ -334,7 +346,11 @@ impl Store {
                 generation: file.generation(),
                 count: file.items(),
             })
-        })?);
+        };
+        let current = self.check_collections(check)?;
+        let history = self.check_history(&current, check)?;
+        reports.extend(current);
+        reports.extend(history);
 
         Ok(reports)
     }
@@ -370,7 +386,8 @@ impl Store {
         })
     }
 
-    /// The names of the files that belong to a store: the key files and each collection file.
+    /// The names of the files that belong to a store: the key files, each collection file and its
+    /// history.
     /// Each unusual character is escaped.
     ///
     /// # Errors
@@ -381,7 +398,12 @@ impl Store {
             .names()?
             .into_iter()
             .map(|name| name.escape_ascii().to_string())
-            .filter(|name| name == "keys" || name == "keys.copy" || name.ends_with(SUFFIX))
+            .filter(|name| {
+                name == "keys"
+                    || name == "keys.copy"
+                    || name.ends_with(SUFFIX)
+                    || history::is_history(name)
+            })
             .collect();
         names.sort_unstable();
 
@@ -411,7 +433,7 @@ impl Store {
     /// A failed call of the system, or `Error::Fault`. A refused file is in its report.
     pub fn check_all(&self, unlocked: &Unlocked) -> Result<Vec<Report>, Error> {
         let mut reports = Vec::from(unlocked.chosen.reports());
-        reports.extend(self.check_collections(|name, bytes| {
+        let check = |name: &str, bytes: &[u8]| {
             let store_id = unlocked.chosen.file.store_id();
             let collection =
                 CollectionFile::parse(bytes)?.open(name, store_id, &unlocked.master)?;
@@ -421,7 +443,11 @@ impl Store {
                 generation: collection.generation(),
                 count: collection.items().len(),
             })
-        })?);
+        };
+        let current = self.check_collections(check)?;
+        let history = self.check_history(&current, check)?;
+        reports.extend(current);
+        reports.extend(history);
 
         Ok(reports)
     }
@@ -524,26 +550,36 @@ impl Store {
 
                 continue;
             };
-            // A file that went since the list was made is no fault.
-            let Some(bytes) = self.read(file, collection_file::MAGIC, limits::COLLECTION_FILE)?
-            else {
-                continue;
-            };
-            let state = match bytes
-                .map_err(Into::into)
-                .and_then(|bytes| check(stem, &bytes))
-            {
-                Ok(state) => state,
-                Err(crate::Failure::Refused(reason)) => FileState::Refused(reason),
-                Err(failure) => return Err(Error::of_file(file, failure)),
-            };
-            reports.push(Report {
-                file: file.to_owned(),
-                state,
-            });
+            reports.extend(self.check_file(file, stem, &mut check)?);
         }
 
         Ok(reports)
+    }
+
+    /// Give the bytes of one file of the collection `stem` to `check`. `None` for a file that went
+    /// since the list was made, which is no fault.
+    pub(crate) fn check_file(
+        &self,
+        file: &str,
+        stem: &str,
+        check: &mut impl FnMut(&str, &[u8]) -> Result<FileState, crate::Failure>,
+    ) -> Result<Option<Report>, Error> {
+        let Some(bytes) = self.read(file, collection_file::MAGIC, limits::COLLECTION_FILE)? else {
+            return Ok(None);
+        };
+        let state = match bytes
+            .map_err(Into::into)
+            .and_then(|bytes| check(stem, &bytes))
+        {
+            Ok(state) => state,
+            Err(crate::Failure::Refused(reason)) => FileState::Refused(reason),
+            Err(failure) => return Err(Error::of_file(file, failure)),
+        };
+
+        Ok(Some(Report {
+            file: file.to_owned(),
+            state,
+        }))
     }
 
     fn names(&self) -> Result<Vec<Vec<u8>>, Error> {
@@ -645,6 +681,26 @@ pub struct Applied {
     /// The error of the last sync. The change is then in memory and in the file, and a power
     /// loss can still take it away. So do not acknowledge it.
     pub durable: Result<(), io::Error>,
+    /// The result of the history, which never fails a change. `None` when the change had no older
+    /// file to keep.
+    pub history: Option<Result<(), Error>>,
+}
+
+/// A collection that is in its file.
+struct Written {
+    healed: bool,
+    durable: Result<(), io::Error>,
+    history: Option<Result<(), Error>>,
+}
+
+/// The current file of a collection, beside the one that the memory came from.
+enum Current {
+    /// No file is there, and none was before.
+    New,
+    /// The disk lost the file.
+    Lost,
+    /// The file is the same. These are its bytes.
+    Same(Vec<u8>),
 }
 
 /// A file that is in place.
@@ -788,12 +844,13 @@ impl Held {
             .change(change, time)
             .map_err(|failure| Error::of_file(&file, failure))
             .and_then(|id| {
-                let (healed, durable) = self.write(collection)?;
+                let written = self.write(collection)?;
 
                 Ok(Applied {
                     id,
-                    healed,
-                    durable,
+                    healed: written.healed,
+                    durable: written.durable,
+                    history: written.history,
                 })
             });
         if applied.is_err() {
@@ -828,25 +885,25 @@ impl Held {
             return Err(error);
         }
 
-        if !self.is_lost(&file, collection)? {
+        if !matches!(self.compare(&file, collection)?, Current::Lost) {
             return Ok(collection.take_restored().then_some(Ok(())));
         }
 
         // This compares the files again, as before each write.
-        self.write(collection).map(|(_, durable)| Some(durable))
+        self.write(collection).map(|written| Some(written.durable))
     }
 
     /// Write a collection with the changes that it has in memory. This raises its generation.
     ///
     /// # Errors
     ///
-    /// Those of [`Held::apply`], and `Error::NotDurable`. The collection keeps its changes.
+    /// Those of [`Held::apply`], and `Error::NotDurable`. The collection keeps its changes. A fault
+    /// of the history is no error here.
     pub fn write_collection(&self, collection: &mut Collection) -> Result<(), Error> {
-        self.write(collection)?.1.map_err(Error::NotDurable)
+        self.write(collection)?.durable.map_err(Error::NotDurable)
     }
 
-    /// Returns whether the write healed the file, and the result of the last sync.
-    fn write(&self, collection: &mut Collection) -> Result<(bool, Result<(), io::Error>), Error> {
+    fn write(&self, collection: &mut Collection) -> Result<Written, Error> {
         if collection.is_replaced() {
             return Err(Error::Changed);
         }
@@ -859,22 +916,28 @@ impl Held {
         written
     }
 
-    fn try_write(
-        &self,
-        collection: &mut Collection,
-    ) -> Result<(bool, Result<(), io::Error>), Error> {
+    fn try_write(&self, collection: &mut Collection) -> Result<Written, Error> {
         let file = format!("{}{SUFFIX}", collection.name());
         let bytes = collection
             .encode()
             .map_err(|failure| Error::of_file(&file, failure))?;
         self.require_place()?;
         self.write_back_keys(collection)?;
-        let healed = self.is_lost(&file, collection)?;
+        let current = self.compare(&file, collection)?;
+        // A lost file has no checked bytes, and must not take the place of a good older one.
+        let history = match &current {
+            Current::Same(old) => Some(self.keep(&file, old)),
+            Current::New | Current::Lost => None,
+        };
         let Replaced { durable, stamp } = self.replace(&file, &bytes)?;
         // The file is in place also when its directory is not durable.
         collection.set_written(&bytes, stamp);
 
-        Ok((collection.take_restored() || healed, durable))
+        Ok(Written {
+            healed: collection.take_restored() || matches!(current, Current::Lost),
+            durable,
+            history,
+        })
     }
 
     /// Write the key file in memory to each name that lost it, and refuse unless a reader then
@@ -959,13 +1022,12 @@ impl Held {
         self.read_pair()?.require(bytes)
     }
 
-    /// Compare the file on the disk with the one that the collection came from. Returns whether
-    /// the disk lost it, and the memory has the only good state.
+    /// Compare the file on the disk with the one that the collection came from.
     ///
     /// # Errors
     ///
     /// `Error::Changed` for a file that a program can have put there.
-    fn is_lost(&self, file: &str, collection: &Collection) -> Result<bool, Error> {
+    fn compare(&self, file: &str, collection: &Collection) -> Result<Current, Error> {
         let found = self
             .files
             .read(file, limits::COLLECTION_FILE.saturating_add(1))
@@ -980,11 +1042,11 @@ impl Held {
                 return Err(Error::Invalid("another collection has the same file ID"));
             }
 
-            return Ok(false);
+            return Ok(Current::New);
         };
 
         let (stamp, bytes, error) = match found {
-            None => return Ok(true),
+            None => return Ok(Current::Lost),
             Some(Found::Other) => return Err(Error::Changed),
             Some(Found::File {
                 stamp,
@@ -995,18 +1057,20 @@ impl Held {
         // A decayed block changes no field of the stamp, and each program that writes does.
         let untouched = source.stamp == Some(stamp);
         match error {
-            Some(Errno::IO) if untouched => return Ok(true),
+            Some(Errno::IO) if untouched => return Ok(Current::Lost),
             // Nothing tells whose file it is, and a later read can.
             Some(error) => return Err(Error::at("read a file of the store")(error)),
             None => {}
         }
 
         match CollectionFile::parse(&bytes) {
-            Ok(there) if there.checksum() == source.checksum => Ok(false),
+            Ok(there) if there.checksum() == source.checksum => {}
             // This store wrote the file, so also a later version in it is a decay.
-            Err(_) if untouched => Ok(true),
-            _ => Err(Error::Changed),
+            Err(_) if untouched => return Ok(Current::Lost),
+            _ => return Err(Error::Changed),
         }
+
+        Ok(Current::Same(bytes))
     }
 
     /// Read the pair again under the lock. Returns the state of the file that was not used.
@@ -1047,33 +1111,42 @@ impl Held {
     /// A reader sees the old bytes or the new ones. Each sync comes before the step that needs
     /// it: the bytes before the rename, and the rename before the caller goes on.
     fn replace(&self, name: &str, bytes: &[u8]) -> Result<Replaced, Error> {
-        let new = format!(".{name}.new");
+        let file = self.put(&format!(".{name}.new"), name, bytes)?;
+
+        // The stamp comes before the slow sync, so that no write of a program gets into it.
+        Ok(Replaced {
+            stamp: file.stamp().ok(),
+            durable: self.sync(),
+        })
+    }
+
+    /// Write a file under the name `new`, sync it, and give it its name. A power loss can take
+    /// the name away until the next sync of the directory.
+    pub(crate) fn put(
+        &self,
+        new: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<Box<dyn NewFile>, Error> {
         // The rest of a crash. The lock makes it ours.
-        match self.files.unlink(&new) {
+        match self.files.unlink(new) {
             Ok(()) | Err(Errno::NOENT) => {}
             Err(error) => return Err(Error::at("remove the rest of an old write")(error)),
         }
 
-        let renamed = self.write_new(&new, bytes).and_then(|file| {
+        let renamed = self.write_new(new, bytes).and_then(|file| {
             self.files
-                .rename(&new, name)
+                .rename(new, name)
                 .map_err(Error::at("rename the new file"))?;
 
             Ok(file)
         });
-        match renamed {
-            // The stamp comes before the slow sync, so that no write of a program gets into it.
-            Ok(file) => Ok(Replaced {
-                stamp: file.stamp().ok(),
-                durable: self.sync(),
-            }),
-            Err(error) => {
-                // The first error is the one to report. The next write removes a rest.
-                let _ = self.files.unlink(&new);
-
-                Err(error)
-            }
+        if renamed.is_err() {
+            // The first error is the one to report. The next write removes a rest.
+            let _ = self.files.unlink(new);
         }
+
+        renamed
     }
 
     /// Sync the directory, so that a power loss keeps each rename.

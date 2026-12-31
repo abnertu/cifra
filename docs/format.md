@@ -7,6 +7,7 @@ The store is a directory with these files:
 - `keys` holds the master key, sealed with each password.
 - `keys.copy` holds the same bytes as `keys`.
 - `<name>.collection` holds one collection. There is one such file for each collection.
+- `<name>.collection.prev` holds an older generation of that collection, in the same format. A reader checks it as `<name>.collection`.
 
 A reader ignores each other name, such as the file `lock` of an earlier build.
 

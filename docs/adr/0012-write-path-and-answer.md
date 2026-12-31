@@ -38,6 +38,6 @@ A kill keeps the page cache, so no test with a real process sees a missing sync.
 
 ## Consequences
 
-- A change costs one whole file and two syncs. The daemon answers nothing during them.
+- A change costs one whole file and two syncs, and [ADR 0014](0014-write-back-and-history.md) adds the older file. The daemon answers nothing during them.
 - Backup tools that touch the ctime make a later decay look like a change. The daemon then refuses, which loses nothing.
 - [Durability](../durability.md) lists the steps, the states and the limits.

@@ -17,11 +17,13 @@ One task owns the keyring. It does these steps for one change, and no other call
 1. Compare the path of the data directory with the open directory. Refuse with `changed` when they differ.
 2. Build the changed collection as a copy, and encode it. Read the bytes with the reader of the format.
 3. Read [the files on the disk](#the-files-on-the-disk), and compare them with the state in memory.
-4. Remove `.<file>.new`, the rest of a crash.
+4. Write the bytes of the current file to `<file>.prev` ([The history](#the-history)).
 5. Create `.<file>.new`, write each byte and sync the file.
 6. Rename it over the current file.
 7. Sync the directory.
 8. Put the copy in the place of the collection in memory. Send the signals. Acknowledge the change.
+
+Each new file first gets a temporary name, its bytes and a sync. The rename to its own name comes last. A write first removes a temporary file that a crash left.
 
 The client gets its answer after step 7. An acknowledged change is on the disk and in its directory.
 
@@ -66,6 +68,19 @@ In the last case, changes can be lost, or no password opens the collection any m
 
 On a disk that hangs, a stop waits for the disk too, because one thread does all the work. Only `SIGKILL` ends the daemon then. The files stay whole, as after each kill.
 
+### The history
+
+`<name>.collection.prev` holds the generation that the last change replaced.
+
+- It is a copy and no link, so one bad block does not take both files.
+- Its rename needs no sync of the directory of its own. After a power loss, each of the two names has a whole file in each order of the renames.
+- After a crash between the steps 4 and 6, both files have the same generation.
+- A heal keeps the old `.prev`, because the lost file has no checked bytes.
+- A failure in step 4 removes the temporary file and does not fail the change. `cifra status` shows `history: failed` with the kind until a change keeps its older file.
+- An unlock does not read it. So a broken older file stops no unlock. `cifra status` and `cifra verify` name it.
+
+An older file still holds an item that a change removed.
+
 ### When a step fails
 
 - **A failure before the rename is complete** leaves the old state in memory and on the disk. The client gets an error, and no signal goes out.
@@ -98,7 +113,7 @@ The model takes three facts about the file system for granted:
 ext4, btrfs and XFS are taken to give them. No test cuts the power of a real disk. FAT, NFS and CIFS are not supported.
 
 - **One copy.** The daemon keeps one copy of a collection and has no way back to an older one. A file that decays while the keyring is locked ends as `stopped`, and no command repairs it. Real secrets need that recovery first ([ADR 0008](adr/0008-gates-for-real-secrets.md)).
-- **A window of some microseconds.** A file that another program puts there between the steps 3 and 6 is written over. Only a program that ignores the lock can do this.
+- **A short window.** A file that another program puts there between the steps 3 and 6 is written over. Only a program that ignores the lock can do this.
 - **The lock.** One program holds the data directory with `flock` on the directory itself. The daemon holds it from its start to its end. `cifra init`, `change-password` and `verify --repair` then answer `in use`.
 - **Mixed versions.** A `cifra` from before this lock used the file `lock`, and does not see the daemon. Use both programs of one build.
 
@@ -109,7 +124,7 @@ ext4, btrfs and XFS are taken to give them. No test cuts the power of a real dis
 | Nothing | Locked and empty. An unlock answers `no store`. |
 | A usable key file and a whole `login.collection` | Locked |
 | A usable key file, and `login.collection` refused or missing | Stopped |
-| `login.collection` and no usable key file | Stopped |
+| `login.collection` or a file of its history, and no usable key file | Stopped |
 
 - An unlock looks at the directory again. It opens a stopped collection whose good file came back.
 - A collection whose MAC fails at the unlock is stopped too.

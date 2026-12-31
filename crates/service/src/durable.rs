@@ -17,6 +17,8 @@ use crate::keyring::{
 };
 use crate::memory::{MemoryKeyring, now};
 
+/// The end of the name of each collection file.
+const SUFFIX: &str = ".collection";
 /// The file of the collection.
 const FILE: &str = "login.collection";
 
@@ -29,6 +31,8 @@ pub struct DurableKeyring {
     session: MemoryKeyring,
     /// The result of the last change. `None` before the first one.
     last_write: Option<Result<(), StorageFault>>,
+    /// Why the last change that had an older file to keep did not keep it.
+    history: Option<StorageFault>,
     /// Whether a change brought back a file that the disk lost.
     healed: bool,
     /// Why a lock dropped a state that the disk does not have. It stays until the daemon ends.
@@ -171,6 +175,17 @@ impl From<Error> for Refusal {
     }
 }
 
+/// The fault for the report, where no client waits for an answer.
+fn storage_fault(error: Error) -> StorageFault {
+    match Refusal::from(error) {
+        Refusal::Storage(fault) => fault,
+        _ => StorageFault::Other {
+            step: "write the collection",
+            code: None,
+        },
+    }
+}
+
 impl DurableKeyring {
     /// The keyring of the store that this program holds. Its collection is locked, or stopped
     /// when a file has a fault. This writes nothing.
@@ -181,6 +196,7 @@ impl DurableKeyring {
             store,
             session: MemoryKeyring::session(),
             last_write: None,
+            history: None,
             healed: false,
             unsaved: None,
         }
@@ -189,13 +205,17 @@ impl DurableKeyring {
     /// Make one change of `login`. It is on the disk when this returns, or the error says why
     /// not.
     fn change(&mut self, change: Change<'_>) -> Result<Applied<u64>, Refusal> {
-        let result = self
+        let mut result = self
             .store
             .apply(self.login.opened()?, change, now())
             .map_err(Refusal::from);
-        match &result {
+        match &mut result {
             Ok(applied) => {
                 self.healed |= applied.healed;
+                if let Some(kept) = applied.history.take() {
+                    self.history = kept.err().map(storage_fault);
+                }
+
                 self.last_write = Some(match applied.durable {
                     Ok(()) => Ok(()),
                     Err(_) => Err(StorageFault::NotDurable),
@@ -218,7 +238,7 @@ impl DurableKeyring {
         let Login::Open(open) = &mut self.login else {
             return;
         };
-        let fault = match self.store.save(open).map_err(Refusal::from) {
+        let fault = match self.store.save(open) {
             Ok(None) => return,
             Ok(Some(durable)) => {
                 self.healed = true;
@@ -227,11 +247,7 @@ impl DurableKeyring {
 
                 result.err()
             }
-            Err(Refusal::Storage(fault)) => Some(fault),
-            Err(_) => Some(StorageFault::Other {
-                step: "write the collection",
-                code: None,
-            }),
+            Err(error) => Some(storage_fault(error)),
         };
         if let Some(fault) = fault {
             self.unsaved = Some(fault);
@@ -479,6 +495,11 @@ impl Keyring for DurableKeyring {
             Some(Err(fault)) => lines.add("last write", format!("failed ({fault})"), true),
         }
 
+        match &self.history {
+            None => lines.add("history", "ok", false),
+            Some(fault) => lines.add("history", format!("failed ({fault})"), true),
+        }
+
         lines.add(
             "healed",
             if self.healed { "yes" } else { "no" },
@@ -520,10 +541,17 @@ impl DurableKeyring {
             Login::Stopped(cause) => lines.add(FILE, format!("stopped ({cause})"), true),
         }
 
-        for name in self.store.file_names().unwrap_or_default() {
-            if name != FILE && name != "keys" && name != "keys.copy" {
-                lines.add(&name, "not served", false);
+        match self.store.check() {
+            Ok(files) => {
+                for file in files.iter().filter(|file| file.file != FILE) {
+                    if file.file.ends_with(SUFFIX) {
+                        lines.add(&file.file, "not served", false);
+                    } else if file.file.starts_with(FILE) {
+                        lines.add(&file.file, file.describe("whole"), !file.state.is_good());
+                    }
+                }
             }
+            Err(error) => lines.add("other files", error, true),
         }
     }
 }

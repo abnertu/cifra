@@ -27,6 +27,7 @@ This document states what the finished daemon protects and what it does not. The
 - A password change removes the old key slot from the store and not from the disk. The slot can stay in an older copy of the key file and in free blocks.
 - A crash or a failed write during a password change can leave the old key slot in `keys.copy`. `cifra verify --repair` removes it.
 - The daemon can put back a lost `keys.copy` beside a `keys` that another program replaced. The copy then opens with the password of the last unlock, also when the new `keys` does not.
+- A removed item, and the old value of a changed one, stay in the older files of the collection. The password opens them.
 - Two items with an equal attribute have an equal hash in the file.
 - Nothing authenticates the view of a locked collection. The unlock finds a changed file.
 - A locked item answers an empty label and no attributes. Its path, its times and the result of a search stay open to each program of the user.

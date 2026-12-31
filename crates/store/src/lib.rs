@@ -12,6 +12,7 @@ mod envelope;
 mod error;
 #[doc(hidden)]
 pub mod fuzzing;
+mod history;
 mod key_file;
 pub mod limits;
 mod parts;

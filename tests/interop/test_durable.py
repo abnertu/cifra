@@ -597,7 +597,7 @@ class LostFileTest(DurableTest):
         self.addCleanup(self.store.chmod, 0o700)
         self.drop_keys()
         self.assert_dropped("yes (cannot make the new file: Permission denied (os error 13))")
-        self.assertEqual(sorted(self.snapshot()), ["keys", "keys.copy"])
+        self.assertEqual(sorted(self.snapshot()), [*KEY_FILES, "login.collection.prev"])
 
     def test_broken_key_files_stop_no_lock(self) -> None:
         # The collection is whole, and no password opens it any more.
@@ -800,7 +800,9 @@ class StatusTest(DurableTest):
                 "keys",
                 "keys.copy",
                 "login.collection",
+                "login.collection.prev",
                 "last write",
+                "history",
                 "healed",
                 "unsaved",
                 "last unlock",
@@ -820,7 +822,9 @@ class StatusTest(DurableTest):
             "keys": "whole (generation 1, 1 slot)",
             "keys.copy": "same",
             "login.collection": "locked (generation 2, 13 items)",
+            "login.collection.prev": "whole (generation 1, 0 items)",
             "last write": "none",
+            "history": "ok",
             "healed": "no",
             "unsaved": "no",
             "last unlock": "none",
@@ -831,6 +835,7 @@ class StatusTest(DurableTest):
         self.client.item(f"{LOGIN}/1", "Delete")
         opened = locked | {
             "login.collection": "open (generation 3, 12 items)",
+            "login.collection.prev": "whole (generation 2, 13 items)",
             "last write": "ok",
             "last unlock": "ok",
         }
@@ -889,8 +894,87 @@ class StatusTest(DurableTest):
             "daemon: not running\n"
             "keys: whole (generation 1, 1 slot)\n"
             "keys.copy: same\n"
-            "login.collection: whole (generation 2, 13 items)\n",
+            "login.collection: whole (generation 2, 13 items)\n"
+            "login.collection.prev: whole (generation 1, 0 items)\n",
         )
+
+
+class HistoryReportTest(DurableTest):
+    """`verify` and `status` name a fault of an older file, and an unlock does not."""
+
+    def change(self, name: str) -> None:
+        self.client.set(LOGIN, "Collection", "Label", ("s", name))
+
+    def assert_named(self, file: str, state: str) -> None:
+        """Both commands name the file, and the keyring opens."""
+        self.cifra("lock")
+        self.unlock()
+        report = self.report(status=6)
+        self.assertEqual((report[file], report["attention"]), (state, "1"))
+        self.kill()
+        output = self.cifra("verify", text=PASSWORD + b"\n", status=6)
+        self.assertIn(f"{file}: {state}\n", output)
+        self.start()
+
+    def assert_no_fault(self) -> None:
+        """Neither command names a fault."""
+        self.assertEqual(self.report()["attention"], "0")
+        self.kill()
+        self.cifra("verify", text=PASSWORD + b"\n")
+        self.start()
+
+    def test_a_fault_of_an_older_file_needs_a_person(self) -> None:
+        login, prev = self.store / "login.collection", self.store / "login.collection.prev"
+        self.unlock()
+        for name in ("one", "two"):
+            self.change(name)
+
+        old = prev.read_bytes()
+        prev.write_bytes(store_vectors.flip(old, 200))
+        self.assert_named(prev.name, "refused (checksum)")
+        # A crash between the two writes of a change leaves equal files.
+        prev.write_bytes(login.read_bytes())
+        self.assert_no_fault()
+        newer = login.read_bytes()
+        login.write_bytes(old)
+        self.assertEqual(prev.read_bytes(), newer)
+        self.assert_named(prev.name, "above the current file (generation 4, 13 items)")
+
+    def test_only_the_password_finds_a_changed_older_file(self) -> None:
+        prev = self.store / "login.collection.prev"
+        self.kill()
+        data = store_vectors.flip(prev.read_bytes(), 42)[:-32]
+        prev.write_bytes(data + store_reader.checksum(data))
+        self.cifra("verify", "--no-password")
+        output = self.cifra("verify", text=PASSWORD + b"\n", status=6)
+        self.assertIn("login.collection.prev: refused (mac)\n", output)
+
+    def test_a_failed_history_stops_no_change(self) -> None:
+        self.unlock()
+        prev = self.store / "login.collection.prev"
+        prev.unlink()
+        # No file takes the place of a directory.
+        prev.mkdir()
+        self.change("one")
+        report = self.report(status=6)
+        self.assertRegex(report["history"], r"^failed \(cannot rename the new file: .+\)$")
+        self.assertEqual((report["last write"], report["healed"]), ("ok", "no"))
+        prev.rmdir()
+        self.change("two")
+        self.assertEqual(self.report()["history"], "ok")
+
+
+class HistoryAloneTest(DurableTest):
+    def prepare(self) -> None:
+        for name in ("keys", "keys.copy", "login.collection"):
+            (self.store / name).unlink()
+
+    def test_older_files_alone_are_no_empty_keyring(self) -> None:
+        self.assertEqual(self.client.get(ROOT, "Service", "Collections"), ("ao", [SESSION]))
+        with self.refused(STORAGE):
+            self.client.service("SearchItems", "a{ss}", SEARCH)
+
+        self.assertEqual(self.report(status=6)["login.collection"], "stopped (no key file)")
 
 
 class SoakIsolationTest(DaemonTest):
