@@ -990,6 +990,15 @@ class HistoryAloneTest(DurableTest):
 
         self.assertEqual(self.report(status=6)["login.collection"], "stopped (no key file)")
 
+    def test_a_refused_file_alone_is_no_empty_keyring(self) -> None:
+        self.kill()
+        for path in self.store.iterdir():
+            path.unlink()
+
+        (self.store / "login.collection.refused.1").write_bytes(b"synthetic")
+        self.start()
+        self.test_older_files_alone_are_no_empty_keyring()
+
 
 class RecoverStoreTest(DurableTest):
     """The store has the generations 1 without an item, 2 with 13 items and 3 without item 1."""
@@ -1052,10 +1061,14 @@ class RecoverTest(RecoverStoreTest):
     def test_a_missing_file_comes_back(self) -> None:
         self.kill()
         (self.store / "login.collection").unlink()
+        lines = self.cifra("recover", text=PASSWORD + b"\n", status=6).splitlines()
+        self.assertEqual((lines[0], len(lines)), ("login.collection: missing", 4))
         output = self.recover("login.collection.prev")
-        self.assertEqual(
-            output,
-            "recovered login.collection.prev\nlogin.collection: ok (generation 3, 13 items)\n",
+        self.assertIn("warning: login.collection: its generation and its item IDs", output)
+        self.assertTrue(
+            output.endswith(
+                "recovered login.collection.prev\nlogin.collection: ok (generation 3, 13 items)\n"
+            )
         )
         self.assert_served(self.before)
 
@@ -1104,6 +1117,7 @@ class RecoverTest(RecoverStoreTest):
         path.write_bytes(data)
         output = self.recover("login.collection.prev")
         self.assertIn("login.collection: ok (generation 3, 13 items)\n", output)
+        self.assertIn("warning: login.collection: its generation and its item IDs", output)
         self.assert_served(self.before)
 
     def test_the_list(self) -> None:
@@ -1161,6 +1175,18 @@ class RecoverRefusalTest(RecoverStoreTest):
         data = store_vectors.flip(prev.read_bytes(), -65)[:-32]
         prev.write_bytes(data + store_reader.checksum(data))
         self.assert_refused(prev.name, 6, f"{prev.name}: refused (mac)")
+
+    def test_a_directory_in_the_way_stays(self) -> None:
+        self.kill()
+        path = self.store / "login.collection"
+        path.unlink()
+        path.mkdir()
+        output = self.recover("login.collection.prev", status=1)
+        self.assertIn("login.collection: something else has this name", output)
+        self.assertTrue(path.is_dir())
+        history = [f"login.collection.{name}" for name in ("prev", "snapshot.1", "snapshot.2")]
+        names = sorted(path.name for path in self.store.iterdir())
+        self.assertEqual(names, [*KEY_FILES, "login.collection", *history])
 
     def test_other_names_do_not_come_back(self) -> None:
         self.kill()

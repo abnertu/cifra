@@ -221,7 +221,9 @@ mod tests {
     /// The error names the first call that failed, and not a later one.
     fn assert_names(error: &Error, failed: &[(&str, Errno)]) {
         let text = error.to_string();
-        if is_survived(failed[0]) && text.contains("unreadable") {
+        let is_other_file =
+            text.contains("unreadable") || text.contains("something else has this name");
+        if is_survived(failed[0]) && is_other_file {
             return;
         }
 
@@ -294,10 +296,26 @@ mod tests {
             .collect()
     }
 
+    /// The places of two numbers in the header of a collection file.
+    const GENERATION: usize = 34;
+    const NEXT_ID: usize = 74;
+
+    /// The file with another number in its header, and a right checksum.
+    fn with_number(bytes: &[u8], place: usize, number: u64) -> Vec<u8> {
+        let mut bytes = bytes.to_vec();
+        let end = bytes.len() - 32;
+        bytes[place..place + 8].copy_from_slice(&number.to_le_bytes());
+        let sum = cifra_crypto::checksum(&bytes[..end]);
+        bytes[end..].copy_from_slice(&sum);
+
+        bytes
+    }
+
     /// Each older file is whole, and not newer than the current one.
     fn assert_history(files: &Files) {
         let newest = generation(files, LOGIN);
-        assert!(generation(files, PREV) <= newest);
+        // A full disk can take `.prev`, when a snapshot has its bytes.
+        assert!(!files.contains_key(PREV) || generation(files, PREV) <= newest);
         assert!(snapshots(files).iter().all(|found| *found <= newest));
     }
 
@@ -741,22 +759,22 @@ mod tests {
         let (mut files, unlocked) = after_days(8);
         let old = files[&snapshot(*snapshots(&files).first().unwrap())].clone();
         let highest = generation(&files, LOGIN) - 1;
+        let is_next = |found: u64| found > highest && found < highest + 10;
         // A person put an old file back. A later start sees it as the current one.
         files.insert(LOGIN.to_owned(), old);
-        // Nothing authenticates this header, and it leaves no room for a next generation.
-        let mut full = files[PREV].clone();
-        let end = full.len() - 32;
-        full[34..42].copy_from_slice(&(u64::MAX - 1).to_le_bytes());
-        let sum = cifra_crypto::checksum(&full[..end]);
-        full[end..].copy_from_slice(&sum);
-        files.insert(snapshot(u64::MAX - 1), full);
+        // The checksum of these headers holds, and the MAC does not.
+        for number in [u64::MAX - 1, u64::MAX - 2, 1 << 40] {
+            let wrong = with_number(&files[PREV], GENERATION, number);
+            files.insert(snapshot(number), wrong);
+        }
+
         let directory = FaultFs::with(&files);
         let store = hold(&directory);
         let mut login = store.collection("login", &unlocked).unwrap();
         for day in 20..23 {
             let last = directory.files()[LOGIN].clone();
             touch(&store, &mut login, TIME + day * DAY);
-            assert!(login.generation() > highest);
+            assert!(is_next(login.generation()));
             assert_eq!(generation(&directory.files(), LOGIN), login.generation());
             let number = generation(&Files::from([(LOGIN.to_owned(), last.clone())]), LOGIN);
             assert!(directory.files()[&snapshot(number)] == last);
@@ -769,7 +787,7 @@ mod tests {
         let mut failed = files.clone();
         failed.remove(&snapshot(generation(&files, PREV))).unwrap();
         let size = files[LOGIN].len();
-        let large = secret(&"x".repeat(size));
+        let large = secret(&"x".repeat(size * 3));
         // The first change after a failed snapshot writes two of them.
         for files in [files, failed] {
             for change in [
@@ -785,17 +803,71 @@ mod tests {
 
                     (directory.files(), applied)
                 };
-                let (state, applied) = run(size * 10);
+                let (state, applied) = run(size * 20);
                 assert!(matches!(applied.unwrap().history, Some(Ok(()))));
                 let need = state[LOGIN].len();
-                for quarters in 0..=20 {
+                for quarters in 0..=32 {
                     let room = size * quarters / 4;
                     let (state, applied) = run(room);
                     assert_eq!(applied.is_ok(), room >= need, "{room}, {need}: {applied:?}");
                     assert_history(&state);
                     assert!(state.keys().all(|name| !name.starts_with('.')));
+                    // The snapshot that comes from `.prev` is the only file with its generation.
+                    assert!(state.values().any(|bytes| *bytes == files[PREV]));
                 }
             }
+        }
+    }
+
+    /// The current file after each change, one on each day.
+    fn each_day(days: u64) -> (Vec<Vec<u8>>, Files, Unlocked) {
+        let (files, unlocked) = new_store();
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        let mut login = store.collection("login", &unlocked).unwrap();
+        let mut states = vec![files[LOGIN].clone()];
+        for day in 1..=days {
+            touch(&store, &mut login, TIME + day * DAY);
+            states.push(directory.files()[LOGIN].clone());
+        }
+
+        (states, directory.files(), unlocked)
+    }
+
+    #[test]
+    fn prev_above_an_old_file_stays() {
+        let (states, files, unlocked) = each_day(9);
+        let files = with(&files, LOGIN, &states[0]);
+        assert!(files[PREV] == states[8]);
+        // Also a `.prev` below each of the 7 snapshots gets through the prune.
+        for prev in [&states[8], &states[1]] {
+            let mut files = with(&files, PREV, prev);
+            let name = snapshot(generation(&files, PREV));
+            files.remove(&name);
+            for time in [TIME, TIME + 20 * DAY] {
+                crash(
+                    &files,
+                    |store| {
+                        let mut login = store.collection("login", &unlocked)?;
+                        let applied = store.apply(&mut login, Change::Label("Login"), time)?;
+
+                        applied.history.unwrap()
+                    },
+                    |state, _| {
+                        let mut left = state.iter().filter(|(name, _)| !name.starts_with('.'));
+                        assert!(left.any(|(_, bytes)| bytes == prev));
+                    },
+                );
+            }
+
+            // Another file has the name of the snapshot. A person must look at it.
+            let directory = FaultFs::with(&with(&files, &name, b"broken"));
+            let store = hold(&directory);
+            let mut login = store.collection("login", &unlocked).unwrap();
+            let history = touch(&store, &mut login, TIME).history;
+            assert!(matches!(history, Some(Err(Error::Occupied { file })) if file == name));
+            let state = directory.files();
+            assert!(state[PREV] == *prev && state[&name] == b"broken");
         }
     }
 
@@ -811,10 +883,7 @@ mod tests {
     }
 
     fn recover(store: &Held, unlocked: &Unlocked) -> Result<(), Error> {
-        let recovered = store.recover(PREV, unlocked, TIME + 9 * DAY)?;
-        recovered.durable?;
-
-        recovered.pruned
+        store.recover(PREV, unlocked, TIME + 9 * DAY)?.result
     }
 
     /// The bytes that a `recover` can need, or that nothing else holds, are there.
@@ -824,6 +893,13 @@ mod tests {
         let old = files.get(LOGIN);
         assert!(old.is_none_or(|old| left.any(|(_, bytes)| bytes == old)));
         assert!(snapshots(state).len() >= 7);
+        assert!(
+            state
+                .keys()
+                .filter(|name| name.contains(".refused."))
+                .count()
+                <= 1
+        );
         assert_whole_key_files(state);
     }
 
@@ -877,9 +953,14 @@ mod tests {
                 &files,
                 |_| (),
                 |store, ()| recover(store, &unlocked),
-                |directory, (), _| {
+                |directory, (), result| {
                     let state = directory.files();
                     assert_nothing_lost(&files, &state);
+                    // A power loss can take the new file, so each older one is there.
+                    if matches!(result, Err(Error::NotDurable(_))) {
+                        assert!(snapshots(&files).is_subset(&snapshots(&state)));
+                    }
+
                     // Without the new file, a whole old one is in its place.
                     if CollectionFile::parse(files.get(LOGIN).map_or(&[], Vec::as_slice)).is_ok() {
                         let found = generation(&state, LOGIN);
@@ -909,6 +990,133 @@ mod tests {
         assert!(!directory.files().contains_key(&name));
         recover(&store, &unlocked).unwrap();
         assert!(directory.files()[&name] == files[LOGIN]);
+    }
+
+    #[test]
+    fn a_recover_goes_above_each_number() {
+        let (whole, unlocked) = after_days(8);
+        let time = TIME + 9 * DAY;
+        let highest = generation(&whole, LOGIN);
+        let refused = format!("{LOGIN}.refused.1");
+        let mut missing = whole.clone();
+        missing.remove(LOGIN);
+        // Recover the oldest file. Returns the generation, the next item ID and the warnings.
+        let run = |files: &Files| {
+            let directory = FaultFs::with(files);
+            let store = hold(&directory);
+            let oldest = snapshot(*snapshots(&whole).first().unwrap());
+            let done = store.recover(&oldest, &unlocked, time).unwrap();
+            let mut login = store.collection("login", &unlocked).unwrap();
+            assert_eq!(login.modified(), time);
+            let insert = Change::Insert(&meta("new"), &secret("new"));
+            let id = store.apply(&mut login, insert, time).unwrap().id;
+
+            (
+                generation(&directory.files(), LOGIN) - 1,
+                id,
+                Vec::from_iter(done.uncounted),
+            )
+        };
+
+        let (found, id, uncounted) = run(&whole);
+        assert_eq!((found, uncounted), (highest + 1, vec![]));
+        // The history alone tells the number, and no file tells that of the missing one.
+        let expected = (highest, id, vec![LOGIN.to_owned()]);
+        assert_eq!(run(&missing), expected);
+
+        // A header without its key counts while it leaves room, in each place of a broken file.
+        let limit = u64::MAX - 1 - (1 << 32);
+        for (place, number, is_counted) in [
+            (GENERATION, 1 << 40, true),
+            (NEXT_ID, 1 << 40, true),
+            (GENERATION, limit, true),
+            (NEXT_ID, limit, true),
+            (GENERATION, limit + 1, false),
+            (NEXT_ID, limit + 1, false),
+        ] {
+            let mut broken = with_number(&whole[LOGIN], place, number);
+            *broken.last_mut().unwrap() ^= 1;
+            for name in [LOGIN, refused.as_str()] {
+                let (found, next, uncounted) = run(&with(&missing, name, &broken));
+                let found = if place == GENERATION { found } else { next + 1 };
+                assert_eq!(found > number, is_counted, "{name} {place} {number}");
+                assert_eq!(uncounted.contains(&name.to_owned()), !is_counted);
+            }
+        }
+
+        // A file of the history has a MAC, so its header alone is no evidence.
+        for name in [PREV.to_owned(), snapshot(1 << 40)] {
+            let wrong = with_number(&whole[PREV], GENERATION, 1 << 40);
+            assert_eq!(run(&with(&whole, &name, &wrong)).0, highest + 1);
+        }
+    }
+
+    #[test]
+    fn a_recover_writes_over_no_other_snapshot() {
+        let (files, unlocked) = after_days(8);
+        let name = snapshot(generation(&files, LOGIN));
+        for other in [&files[PREV][..], b"broken"] {
+            let files = with(&files, &name, other);
+            let directory = FaultFs::with(&files);
+            let error = recover(&hold(&directory), &unlocked).unwrap_err();
+            assert!(matches!(&error, Error::Occupied { file } if *file == name));
+            assert!(error.to_string().contains(&name));
+            assert!(directory.files() == files);
+        }
+    }
+
+    #[test]
+    fn a_recover_needs_the_unlocked_store() {
+        let (files, unlocked) = after_days(1);
+        let other = new_store().0;
+        for is_moved in [false, true] {
+            let directory = FaultFs::with(&files);
+            let store = hold(&directory);
+            if is_moved {
+                directory.move_away();
+            } else {
+                for name in KEY_FILES {
+                    directory.put(name, &other[name]);
+                }
+            }
+
+            let before = directory.files();
+            assert!(matches!(recover(&store, &unlocked), Err(Error::Changed)));
+            assert!(directory.files() == before);
+        }
+    }
+
+    #[test]
+    fn a_recover_again_adds_no_second_broken_file() {
+        let (files, unlocked) = after_days(1);
+        let mut broken = files[LOGIN].clone();
+        flip(&mut broken);
+        let directory = FaultFs::with(&with(&files, LOGIN, &broken));
+        let count = || {
+            let files = directory.files();
+            files
+                .keys()
+                .filter(|name| name.contains(".refused."))
+                .count()
+        };
+        // The disk is full after the link, and then the system cannot read the file.
+        for is_unreadable in [false, true] {
+            directory.arm(Some(Fault::Each("create", Errno::NOSPC)));
+            if is_unreadable {
+                directory.bad_block(LOGIN, true);
+            }
+
+            assert!(recover(&hold(&directory), &unlocked).is_err());
+            assert_eq!(count(), 1);
+        }
+
+        directory.arm(None);
+        recover(&hold(&directory), &unlocked).unwrap();
+        assert_eq!(count(), 1);
+        // The same bytes in another file.
+        directory.put(LOGIN, &broken);
+        recover(&hold(&directory), &unlocked).unwrap();
+        assert_eq!(count(), 1);
     }
 
     /// The files with other bytes under one name.

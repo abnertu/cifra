@@ -46,6 +46,8 @@ The names carry the generation and not the date, because only the generation gro
 
 The command works without the daemon and under the lock of the store. It loses no file: the current one stays as a snapshot, or as `.refused.<n>` when it is broken. A broken file gets this name by a link and not by a rename. A rename would leave no current file until the new one is there, and POSIX promises neither name after a power loss.
 
+The command never writes over a snapshot with other content. A whole one can be the only file with that content, and a refused one is evidence. The command cannot know which file is worth more, so a person must move one away.
+
 ### A fault of the history stops no change
 
 A person who stores a password needs that change more than an older file. The daemon reports the fault, and the next change tries again.

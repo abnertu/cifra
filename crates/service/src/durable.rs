@@ -156,6 +156,10 @@ impl From<Error> for Refusal {
             Error::NoKeyFile => StorageFault::NoKeyFile,
             Error::Refused { file, .. } if file == "keys" => StorageFault::NoKeyFile,
             Error::NotDurable(_) => StorageFault::NotDurable,
+            Error::Occupied { .. } => StorageFault::Other {
+                step: "write over another file",
+                code: None,
+            },
             Error::Io { step, error } => match error.raw_os_error().map(Errno::from_raw_os_error) {
                 Some(Errno::NOSPC | Errno::DQUOT) => StorageFault::NoSpace,
                 Some(Errno::ROFS) => StorageFault::ReadOnly,

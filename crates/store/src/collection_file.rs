@@ -757,6 +757,16 @@ impl Collection {
         self.state.header.numbers()
     }
 
+    /// The numbers of another file of this collection. `None` when the file is not whole, or its
+    /// MAC is not that of this collection.
+    pub(crate) fn numbers_of_version(&self, bytes: &[u8]) -> Option<Numbers> {
+        let file = CollectionFile::parse(bytes).ok()?;
+        file.check_place(self.name(), self.store_id()).ok()?;
+        let is_ours = self.mac.verify(file.body, file.mac);
+
+        is_ours.then(|| file.header.numbers())
+    }
+
     /// Take this content as the newest one, above each generation and each item ID that was.
     pub(crate) fn restore(&mut self, generation: u64, next_id: u64, time: u64) {
         self.raise_floor(generation);

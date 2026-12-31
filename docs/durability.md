@@ -83,11 +83,16 @@ On a disk that hangs, a stop waits for the disk too, because one thread does all
 
 - The first change on another UTC day writes it, before `.prev`. The day of a file is in its header, at the last change.
 - 7 whole snapshots stay, those with the highest generations. A change that wrote one removes the others, after the sync of the directory.
-- A refused snapshot does not count, and Cifra never removes it. `cifra status` and `cifra verify` report it.
+- A refused snapshot does not count. Cifra never removes it and never writes over it. `cifra status` and `cifra verify` report it.
+- When something else has the name of a new snapshot, the change goes on without the snapshot. `cifra status` then shows `history: failed`.
 - A snapshot can fail, or a crash can come between it and the change. The first change after an unlock or after a fault then makes it from `.prev`, and syncs the directory before it replaces `.prev`.
-- On a full disk, the change removes a snapshot that it wrote and tries again. The history never takes the room of a change.
+- On a full disk, the change removes a copy that it wrote and tries again: first the snapshot, then `.prev` when a snapshot has its content. The history never takes the room of a change, and the only file with a generation stays.
 
-The first change after an unlock reads the header of each older file. Its own generation goes above all of them, so two files with different content never share a generation. This matters after a person put an old file back.
+A person can put an old `<name>.collection` back while the daemon is down. Then these rules hold:
+
+- The first change after an unlock reads each older file and checks its MAC. The new generation goes above all of them, so two files with different content never share a generation. A file with a wrong MAC does not count.
+- `.prev` can be the only file with the newest content. So the first change makes a snapshot of a `.prev` above the current file, and syncs the directory before it replaces `.prev`. The change that wrote a snapshot does not remove it.
+- When something else has the name of that snapshot, `.prev` stays, and `cifra status` shows `history: failed` until a person moves the other file away.
 
 An older file still holds an item that a change removed. The last snapshot goes after changes on 7 more days.
 
@@ -96,7 +101,7 @@ An older file still holds an item that a change removed. The last snapshot goes 
 `cifra recover` lists the current file and its history. `cifra recover <file>` makes the content of `.prev` or of a snapshot the newest generation. The daemon must not run.
 
 1. Take the lock, and open each part of the older file with the password. A refused file does not come back.
-2. Give the current file a second name, and sync the directory. A whole file gets the name of its snapshot, as a copy. A broken one gets the link `<file>.refused.<n>` with the lowest free number.
+2. Give the current file a second name, and sync the directory. A whole file gets the name of its snapshot, as a copy. A broken one gets the link `<file>.refused.<n>` with the lowest free number, unless one of these names has its bytes already.
 3. Write the new file as [each change](#the-write-of-one-change) does.
 4. Remove the snapshots beyond 7, but not the one from step 2.
 
@@ -104,7 +109,10 @@ An older file still holds an item that a change removed. The last snapshot goes 
 - A crash in each step leaves the current file or the new one in its place. The same command works again.
 - A failed step before the new file ends the command. The older files are then as before.
 - The new generation and the next item ID go above those of each file of the collection. For a broken file, the header counts also when the checksum fails. A client can still hold the path of an item that only this file had.
-- A header that does not parse, or whose number is the last one, does not count. The command warns, because its item IDs can then come again.
+- A file of the history counts only when its MAC holds. A broken file has no such proof. Its numbers count when they leave room for 2^32 more, so that one bad header never stops the changes.
+- The command warns about a broken file that does not count, and about a missing current file. Their item IDs can come again.
+- The command stops when the snapshot of a whole current file would go over another file, whole or refused. It also stops when `<file>` is a directory. It names what is in the way, and changes nothing. Move that file to another place, and try again.
+- A fault after the new file is in its place gives the exit status 1 and a message. `cifra recover` shows the state.
 - A current file of a later version stays, and the command refuses.
 - Cifra never removes a `.refused.<n>`. `status` and `verify` do not check it.
 
@@ -151,7 +159,7 @@ ext4, btrfs and XFS are taken to give them. No test cuts the power of a real dis
 | Nothing | Locked and empty. An unlock answers `no store`. |
 | A usable key file and a whole `login.collection` | Locked |
 | A usable key file, and `login.collection` refused or missing | Stopped |
-| `login.collection` or a file of its history, and no usable key file | Stopped |
+| `login.collection`, a file of its history or a `.refused.<n>`, and no usable key file | Stopped |
 
 - An unlock looks at the directory again. It opens a stopped collection whose good file came back.
 - A collection whose MAC fails at the unlock is stopped too.

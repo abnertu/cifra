@@ -38,6 +38,11 @@ pub enum Error {
     Changed,
     /// The directory belongs to another user, or others can enter it.
     Directory,
+    /// Something else has a name that this change needs.
+    Occupied {
+        /// The name.
+        file: String,
+    },
     /// `init` found a file.
     NotEmpty,
     /// The new file is in place, and a power loss can bring the old one back.
@@ -104,6 +109,11 @@ impl fmt::Display for Error {
             }
             Self::Changed => formatter.write_str(
                 "changed: another program changed the files of the store. Nothing was written",
+            ),
+            Self::Occupied { file } => write!(
+                formatter,
+                "{file}: something else has this name. Nothing was written over it. Move it to \
+                 another place, and try again"
             ),
             Self::Directory => formatter.write_str(
                 "the data directory must belong to you and have mode 0700, without a link",

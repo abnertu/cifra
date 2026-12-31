@@ -3,7 +3,6 @@
 //! A file of the history is a copy with its own sync, and never a second name of the current
 //! file. One bad block then takes one of them.
 
-use std::collections::BTreeSet;
 use std::io;
 
 use rustix::io::Errno;
@@ -11,7 +10,7 @@ use rustix::io::Errno;
 use crate::collection_file::Numbers;
 use crate::error::Error;
 use crate::store::{FileState, Held, Report, SUFFIX, Store};
-use crate::{Collection, CollectionFile, Failure, collection_file, limits};
+use crate::{Collection, Failure, collection_file, limits};
 
 /// The most whole snapshots that a change leaves.
 const SNAPSHOTS: usize = 7;
@@ -58,15 +57,16 @@ pub fn refused(file: &str, number: u64) -> String {
     format!("{file}.refused.{number}")
 }
 
-/// Whether [`refused`] gives this name.
-pub fn is_refused(name: &str, file: &str) -> bool {
-    name.strip_prefix(file)
-        .and_then(|rest| rest.strip_prefix(".refused."))
-        .and_then(|number| number.parse().ok())
-        .is_some_and(|number| refused(file, number) == name)
+/// The collection of a broken file that has a name of [`refused`].
+pub fn refused_stem(name: &str) -> Option<&str> {
+    let (stem, rest) = name.split_once(SUFFIX)?;
+    let number = rest.strip_prefix(".refused.")?.parse().ok()?;
+    let is_own = refused(&format!("{stem}{SUFFIX}"), number) == name;
+
+    (is_own && collection_file::is_name(stem)).then_some(stem)
 }
 
-/// A file whose checksum holds.
+/// A file whose checksum and MAC hold.
 pub struct Older {
     pub bytes: Vec<u8>,
     pub numbers: Numbers,
@@ -126,7 +126,7 @@ impl Store {
             .collect())
     }
 
-    /// Read an older file. `None` when it is missing or its checksum does not hold.
+    /// Read an older file. `None` when it is missing, or its checksum or its MAC does not hold.
     pub(crate) fn older(
         &self,
         name: &str,
@@ -134,16 +134,11 @@ impl Store {
     ) -> Result<Option<Older>, Error> {
         let bytes = self.read(name, collection_file::MAGIC, limits::COLLECTION_FILE)?;
 
-        let Some(Ok(bytes)) = bytes else {
-            return Ok(None);
-        };
-        let numbers = CollectionFile::parse(&bytes).ok().and_then(|file| {
-            file.check_place(collection.name(), collection.store_id())
-                .is_ok()
-                .then(|| file.numbers())
-        });
+        Ok(bytes.and_then(Result::ok).and_then(|bytes| {
+            let numbers = collection.numbers_of_version(&bytes)?;
 
-        Ok(numbers.map(|numbers| Older { bytes, numbers }))
+            Some(Older { bytes, numbers })
+        }))
     }
 
     /// The highest generation of the whole older files, for the next one to go above it. It is 0
@@ -151,10 +146,7 @@ impl Store {
     pub(crate) fn highest_generation(&self, collection: &Collection) -> Result<u64, Error> {
         let mut highest = 0;
         for (name, _) in self.history(collection)? {
-            if let Some(older) = self.older(&name, collection)?
-                // Nothing authenticates the number here. The last one would stop each change.
-                && older.numbers.generation < limits::COUNTER
-            {
+            if let Some(older) = self.older(&name, collection)? {
                 highest = highest.max(older.numbers.generation);
             }
         }
@@ -165,8 +157,10 @@ impl Store {
 
 /// What a change did for the history, before its own write.
 pub struct Kept {
-    /// The snapshots that this change wrote. `.prev` has the same bytes as the last one.
+    /// The snapshots that this change wrote.
     snapshots: Vec<String>,
+    /// The files to give up on a full disk, the last one first. Another file has the bytes of each.
+    copies: Vec<String>,
     /// The first fault.
     result: Result<(), Error>,
 }
@@ -192,21 +186,18 @@ impl Held {
     ) -> Kept {
         let mut kept = Kept {
             snapshots: Vec::new(),
+            copies: Vec::new(),
             result: Ok(()),
         };
-        // Without the names, a snapshot can be written again. That costs time and no file.
-        let names: BTreeSet<_> = match self.history(collection) {
-            Ok(names) => names.into_iter().map(|(name, _)| name).collect(),
-            Err(error) => {
-                kept.note(Err(error));
-
-                BTreeSet::new()
-            }
-        };
+        let prev = Kind::Prev.name(file);
         let mut is_prev_free = true;
         if is_first {
-            match self.try_again(file, old, collection, &names) {
-                Ok(name) => kept.snapshots.extend(name),
+            match self.keep_prev(file, old, collection) {
+                Ok(Some(name)) => {
+                    kept.snapshots.push(name);
+                    kept.copies.push(prev.clone());
+                }
+                Ok(None) => {}
                 Err(error) => {
                     kept.note(Err(error));
                     is_prev_free = false;
@@ -214,52 +205,79 @@ impl Held {
             }
         }
 
-        let name = Kind::Snapshot(old.numbers.generation).name(file);
-        if day(collection.modified()) != day(old.numbers.modified) && !names.contains(&name) {
-            let written = self.write_history(file, &name, &old.bytes);
-            if written.is_ok() {
-                kept.snapshots.push(name);
+        if day(collection.modified()) != day(old.numbers.modified) {
+            let name = Kind::Snapshot(old.numbers.generation).name(file);
+            match self.write_snapshot(file, &name, &old.bytes) {
+                Ok(true) => {
+                    kept.snapshots.push(name.clone());
+                    kept.copies.push(name);
+                }
+                Ok(false) => {}
+                Err(error) => kept.note(Err(error)),
             }
-
-            kept.note(written);
         }
 
         // `.prev` can be the only file with its generation.
         if is_prev_free {
-            kept.note(self.write_history(file, &Kind::Prev.name(file), &old.bytes));
+            kept.note(self.write_history(file, &prev, &old.bytes));
         }
 
         kept
     }
 
-    /// Make a snapshot of `.prev` when it is the last generation of its day and has none.
-    fn try_again(
+    /// Make a snapshot of `.prev`, when it is the last generation of its day, or a person put an
+    /// older file back below it. Returns the name of a new snapshot.
+    fn keep_prev(
         &self,
         file: &str,
         old: &Older,
         collection: &Collection,
-        names: &BTreeSet<String>,
     ) -> Result<Option<String>, Error> {
         let Some(prev) = self.older(&Kind::Prev.name(file), collection)? else {
             return Ok(None);
         };
-        let name = Kind::Snapshot(prev.numbers.generation).name(file);
-        if day(prev.numbers.modified) >= day(old.numbers.modified) || names.contains(&name) {
+        let is_above = prev.numbers.generation > old.numbers.generation;
+        if !is_above && day(prev.numbers.modified) >= day(old.numbers.modified) {
             return Ok(None);
         }
 
-        self.write_history(file, &name, &prev.bytes)?;
+        let name = Kind::Snapshot(prev.numbers.generation).name(file);
+        let is_new = match self.write_snapshot(file, &name, &prev.bytes) {
+            // `status` reports the refused file, and a newer `.prev` is worth more than this one.
+            Err(Error::Occupied { .. }) if !is_above => return Ok(None),
+            written => written?,
+        };
         // The next step replaces `.prev`, and a power loss must keep one of the two.
         self.files
             .sync_directory()
             .map_err(Error::at("sync the directory of a snapshot"))?;
 
-        Ok(Some(name))
+        Ok(is_new.then_some(name))
     }
 
-    /// Remove a snapshot of this change from a full disk, so that the change has its room. Returns
-    /// whether one went.
-    pub(crate) fn drop_snapshot(&self, kept: &mut Kept, error: &Error) -> bool {
+    /// Write a snapshot, unless the name has these bytes already. Returns whether it wrote one.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Occupied` for a file with other bytes. A whole one can be the only file with its
+    /// content, and a refused one is evidence.
+    pub(crate) fn write_snapshot(
+        &self,
+        file: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<bool, Error> {
+        match self.read(name, collection_file::MAGIC, limits::COLLECTION_FILE)? {
+            None => self.write_history(file, name, bytes).map(|()| true),
+            Some(Ok(there)) if there == bytes => Ok(false),
+            Some(_) => Err(Error::Occupied {
+                file: name.to_owned(),
+            }),
+        }
+    }
+
+    /// Remove a copy from a full disk, so that the change has its room. Returns whether one went.
+    pub(crate) fn drop_copy(&self, kept: &mut Kept, error: &Error) -> bool {
         let Error::Io { step, error } = error else {
             return false;
         };
@@ -268,11 +286,12 @@ impl Held {
             return false;
         }
 
-        let Some(name) = kept.snapshots.pop() else {
+        let Some(name) = kept.copies.pop() else {
             return false;
         };
         // The next try tells whether this made room.
         let _ = self.files.unlink(&name);
+        kept.snapshots.retain(|snapshot| *snapshot != name);
         kept.note(Err(Error::Io {
             step,
             error: io::Error::from_raw_os_error(code),
@@ -290,19 +309,19 @@ impl Held {
         is_durable: bool,
     ) -> Result<(), Error> {
         if is_durable && !kept.snapshots.is_empty() {
-            kept.note(self.prune(collection, None));
+            let pruned = self.prune(collection, &kept.snapshots);
+            kept.note(pruned);
         }
 
         kept.result
     }
 
-    /// Remove the whole snapshots beyond the newest ones, but not `spared`. This one is the way
-    /// back from a `recover`, also when its number is low.
-    pub(crate) fn prune(&self, collection: &Collection, spared: Option<&str>) -> Result<(), Error> {
+    /// Remove the whole snapshots beyond the newest ones, but not `spared`. The change or the
+    /// `recover` just wrote these, and their numbers can be low.
+    pub(crate) fn prune(&self, collection: &Collection, spared: &[String]) -> Result<(), Error> {
         let mut snapshots = Vec::new();
         for (name, kind) in self.history(collection)? {
             if kind != Kind::Prev
-                && Some(name.as_str()) != spared
                 && let Some(older) = self.older(&name, collection)?
             {
                 snapshots.push((older.numbers.generation, name));
@@ -311,7 +330,8 @@ impl Held {
 
         snapshots.sort_unstable();
         let extra = snapshots.len().saturating_sub(SNAPSHOTS);
-        for (_, name) in snapshots.into_iter().take(extra) {
+        let names = snapshots.into_iter().map(|(_, name)| name);
+        for name in names.filter(|name| !spared.contains(name)).take(extra) {
             self.files
                 .unlink(&name)
                 .map_err(Error::at("remove an old snapshot"))?;
@@ -321,7 +341,7 @@ impl Held {
     }
 
     /// Write one file of the history. The sync of the directory comes with the change.
-    pub(crate) fn write_history(&self, file: &str, name: &str, bytes: &[u8]) -> Result<(), Error> {
+    fn write_history(&self, file: &str, name: &str, bytes: &[u8]) -> Result<(), Error> {
         self.put(&format!(".{file}.history.new"), name, bytes)
             .map(drop)
     }

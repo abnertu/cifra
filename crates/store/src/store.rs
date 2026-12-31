@@ -397,8 +397,7 @@ impl Store {
     }
 
     /// The names of the files that belong to a store: the key files, each collection file and its
-    /// history.
-    /// Each unusual character is escaped.
+    /// history, and the broken files that a `recover` moved away. Each unusual character is escaped.
     ///
     /// # Errors
     ///
@@ -413,6 +412,7 @@ impl Store {
                     || name == "keys.copy"
                     || name.ends_with(SUFFIX)
                     || history::is_history(name)
+                    || history::refused_stem(name).is_some()
             })
             .collect();
         names.sort_unstable();
@@ -946,7 +946,7 @@ impl Held {
         };
         let mut replaced = self.replace(&file, &bytes);
         while let (Err(error), Some(kept)) = (&replaced, &mut kept)
-            && self.drop_snapshot(kept, error)
+            && self.drop_copy(kept, error)
         {
             // When this fails too, the first error is the one that tells the reason.
             replaced = self.replace(&file, &bytes).or(replaced);
@@ -1244,7 +1244,7 @@ pub fn make_directory(path: &Path) -> Result<(), Error> {
 
 /// Whether the error is one of the file. Another one, such as a lack of descriptors, passes. A
 /// good `keys` must not lose its place to an old copy for that.
-fn is_unreadable(error: Errno) -> bool {
+pub fn is_unreadable(error: Errno) -> bool {
     matches!(
         error,
         Errno::ACCESS | Errno::IO | Errno::UCLEAN | Errno::BADMSG

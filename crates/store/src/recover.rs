@@ -2,14 +2,14 @@
 //! step.
 
 use std::collections::BTreeSet;
-use std::iter;
 
 use rustix::io::Errno;
 
 use crate::collection_file::Numbers;
 use crate::error::Error;
 use crate::history::{self, Kind};
-use crate::store::{FileState, Held, Report, SUFFIX};
+use crate::store::{FileState, Held, Report, SUFFIX, is_unreadable};
+use crate::vfs::Found;
 use crate::{Collection, CollectionFile, Reason, Unlocked, collection_file, limits};
 
 /// A file that a collection has or had, and what is in it.
@@ -26,14 +26,17 @@ pub struct Recovered {
     pub current: Report,
     /// The name that the file before it has now. `None` when there was none.
     pub before: Option<String>,
-    /// The files whose numbers did not count. A header does not parse, or its numbers leave no
-    /// room for a next one.
+    /// The files whose numbers did not count. The current file is missing, or the header of a
+    /// broken file does not parse or leaves too little room.
     pub uncounted: BTreeSet<String>,
-    /// The result of the sync that keeps the new file through a power loss.
-    pub durable: Result<(), Error>,
-    /// The result of the removal of the oldest snapshots.
-    pub pruned: Result<(), Error>,
+    /// The first fault after the new file got its place: `Error::NotDurable`, or one of the
+    /// removal of old snapshots.
+    pub result: Result<(), Error>,
 }
+
+/// The highest number that counts from a file without a right MAC. It leaves room for more changes
+/// than a collection ever gets, so a broken header never stops one.
+const HIGHEST_BROKEN: u64 = limits::COUNTER - (1 << 32);
 
 /// The highest numbers in the headers of the files of a collection.
 #[derive(Default)]
@@ -44,18 +47,41 @@ struct Counters {
 }
 
 impl Counters {
-    fn add(&mut self, file: &str, numbers: Numbers) {
-        // Nothing authenticates most of these numbers. The last one would stop each change.
-        for (highest, number) in [
-            (&mut self.generation, numbers.generation),
-            (&mut self.next_id, numbers.next_id),
-        ] {
-            if number < limits::COUNTER {
-                *highest = number.max(*highest);
-            } else {
-                self.uncounted.insert(file.to_owned());
+    fn add(&mut self, numbers: Numbers) {
+        self.generation = self.generation.max(numbers.generation);
+        self.next_id = self.next_id.max(numbers.next_id);
+    }
+
+    /// Count a file that nothing authenticates.
+    fn add_broken(&mut self, file: &str, bytes: &[u8]) {
+        match CollectionFile::numbers_of(bytes) {
+            Ok(numbers) if numbers.generation.max(numbers.next_id) <= HIGHEST_BROKEN => {
+                self.add(numbers);
             }
+            _ => drop(self.uncounted.insert(file.to_owned())),
         }
+    }
+}
+
+/// The current file of a collection before a `recover`.
+enum Current {
+    Missing,
+    Broken,
+    /// The bytes, and the name for the snapshot of them.
+    Whole(Vec<u8>, String),
+}
+
+/// A file that no check of the format passed.
+struct Raw {
+    inode: u64,
+    /// `None` when the system does not give each byte.
+    bytes: Option<Vec<u8>>,
+}
+
+impl Raw {
+    /// Whether both names have one file, or two files with the same bytes.
+    fn is_same(&self, other: &Self) -> bool {
+        self.inode == other.inode || (self.bytes.is_some() && self.bytes == other.bytes)
     }
 }
 
@@ -68,27 +94,25 @@ impl Held {
     /// Only a failed call of the system. A refused file is in its report.
     pub fn versions(&self, unlocked: &Unlocked) -> Result<Vec<Version>, Error> {
         let mut files = Vec::new();
+        let mut stems = BTreeSet::new();
         for file in self.file_names()? {
             if let Some((stem, _)) = Kind::of(&file) {
+                stems.insert(stem.to_owned());
                 files.push((stem.to_owned(), true, file));
-            } else if let Some(stem) = file.strip_suffix(SUFFIX)
+            } else if let Some(stem) =
+                history::refused_stem(&file).or_else(|| file.strip_suffix(SUFFIX))
                 && collection_file::is_name(stem)
             {
-                files.push((stem.to_owned(), false, file));
+                stems.insert(stem.to_owned());
             }
         }
 
-        for stem in files
-            .iter()
-            .map(|(stem, ..)| stem.clone())
-            .collect::<Vec<_>>()
-        {
-            let current = (stem.clone(), false, format!("{stem}{SUFFIX}"));
-            if !files.contains(&current) {
-                files.push(current);
-            }
-        }
+        // A collection without its current file has a line for it too.
+        files.extend(stems.into_iter().map(|stem| {
+            let file = format!("{stem}{SUFFIX}");
 
+            (stem, false, file)
+        }));
         files.sort_unstable();
 
         files
@@ -156,7 +180,8 @@ impl Held {
     ///
     /// `Error::Invalid` for a name that no file of a history has. `Error::Missing` and
     /// `Error::Refused` for such a file that cannot come back, and for a current file of a later
-    /// version. Each error of a read or a write before the new file is in its place. The older
+    /// version. `Error::Occupied` when the snapshot of the current file would go over another file,
+    /// or something else than a file has the name of the current one. Each error of a read or a write before the new file is in its place. The older
     /// file is then as before.
     pub fn recover(&self, file: &str, unlocked: &Unlocked, time: u64) -> Result<Recovered, Error> {
         let Some((stem, _)) = Kind::of(file) else {
@@ -167,114 +192,124 @@ impl Held {
         self.require_unlocked(unlocked)?;
         let (mut collection, _) = self.open_each_part(file, stem, unlocked)?;
         let name = format!("{stem}{SUFFIX}");
+        let mut counters = self.counters(stem, &collection)?;
         let current = match self.open_each_part(&name, stem, unlocked) {
-            Ok((current, bytes)) => Some(Some((current, bytes))),
-            Err(Error::Missing { .. }) => None,
-            Err(Error::Refused { reason, .. }) if reason != Reason::Version => Some(None),
+            Ok((current, bytes)) => {
+                counters.add(current.numbers());
+                let snapshot = Kind::Snapshot(current.generation()).name(&name);
+
+                Current::Whole(bytes, snapshot)
+            }
+            Err(Error::Missing { .. }) => {
+                counters.uncounted.insert(name.clone());
+
+                Current::Missing
+            }
+            Err(Error::Refused { reason, .. }) if reason != Reason::Version => {
+                self.count_broken(&name, &mut counters)?;
+
+                Current::Broken
+            }
             Err(error) => return Err(error),
         };
-        let mut counters = self.counters(&name, &collection)?;
-        match &current {
-            Some(Some((current, _))) => counters.add(&name, current.numbers()),
-            Some(None) => self.count_broken(&name, &mut counters)?,
-            None => {}
-        }
-
         collection.restore(counters.generation, counters.next_id, time);
         let bytes = collection
             .encode()
             .map_err(|failure| Error::of_file(file, failure))?;
 
         let before = match current {
-            Some(whole) => self.put_away(&name, whole)?,
-            None => None,
+            Current::Missing => None,
+            Current::Broken => self.link_broken(&name)?,
+            Current::Whole(bytes, snapshot) => {
+                self.write_snapshot(&name, &snapshot, &bytes)?;
+
+                Some(snapshot)
+            }
         };
+        // The next step takes the old name, and a power loss must not keep that step alone.
+        self.files
+            .sync_directory()
+            .map_err(Error::at("sync the directory of the old file"))?;
         let durable = self.replace(&name, &bytes)?.durable;
         collection.set_written(&bytes, None);
 
         Ok(Recovered {
-            pruned: if durable.is_ok() {
-                self.prune(&collection, before.as_deref())
-            } else {
-                Ok(())
-            },
-            durable: durable.map_err(Error::NotDurable),
+            // Until the new file is durable, each older one stays.
+            result: durable
+                .map_err(Error::NotDurable)
+                .and_then(|()| self.prune(&collection, before.as_slice())),
             current: collection.report(name),
             before,
             uncounted: counters.uncounted,
         })
     }
 
-    /// Give the current file or its bytes a second name. Returns that name, or `None` when the file
-    /// is not there. `whole` is the file with its bytes, and is `None` for a broken file.
-    fn put_away(
-        &self,
-        name: &str,
-        whole: Option<(Collection, Vec<u8>)>,
-    ) -> Result<Option<String>, Error> {
-        let kept = if let Some((current, bytes)) = whole
-            && let snapshot = Kind::Snapshot(current.generation()).name(name)
-            && self.make_snapshot(name, &snapshot, &bytes)?
-        {
-            snapshot
-        } else {
-            let refused = self.free_name(name)?;
-            // A rename would leave no current file until the new one is there, and a power loss
-            // could keep neither name. Nobody writes to the file, so a second name is enough.
-            match self.files.link(name, &refused) {
-                Ok(()) => {}
-                // The read failed for a file that is not there.
-                Err(Errno::NOENT) => return Ok(None),
-                Err(error) => return Err(Error::at("give the old file another name")(error)),
+    /// Give the broken current file a second name. Returns that name, or `None` when the file is
+    /// not there. A file that has a second name already gets no other one.
+    ///
+    /// A rename would leave no current file until the new one is there, and a power loss could
+    /// keep neither name. Nobody writes to the file, so a second name is enough.
+    fn link_broken(&self, name: &str) -> Result<Option<String>, Error> {
+        let names = self.names()?;
+        let current = self.read_raw(name)?;
+        for number in 1_u64.. {
+            let refused = history::refused(name, number);
+            if !names.iter().any(|there| there == refused.as_bytes()) {
+                return match self.files.link(name, &refused) {
+                    Ok(()) => Ok(Some(refused)),
+                    // The read failed for a file that is not there.
+                    Err(Errno::NOENT) => Ok(None),
+                    // This is the answer for a directory.
+                    Err(Errno::PERM) => Err(Error::Occupied {
+                        file: name.to_owned(),
+                    }),
+                    Err(error) => Err(Error::at("give the old file another name")(error)),
+                };
             }
 
-            refused
-        };
-        // The next step takes the old name, and a power loss must not keep that step alone.
-        self.files
-            .sync_directory()
-            .map_err(Error::at("sync the directory of the old file"))?;
-
-        Ok(Some(kept))
-    }
-
-    /// Write a snapshot of the current file. Returns whether the name has these bytes now. Another
-    /// whole file with this name stays, because it can be the one that comes back.
-    fn make_snapshot(&self, name: &str, snapshot: &str, bytes: &[u8]) -> Result<bool, Error> {
-        match self.read(snapshot, collection_file::MAGIC, limits::COLLECTION_FILE)? {
-            Some(Ok(there)) if there == bytes => return Ok(true),
-            Some(Ok(there)) if CollectionFile::parse(&there).is_ok() => return Ok(false),
-            _ => {}
+            if let (Some(current), Some(there)) = (&current, self.read_raw(&refused)?)
+                && current.is_same(&there)
+            {
+                return Ok(Some(refused));
+            }
         }
 
-        self.write_history(name, snapshot, bytes)?;
-
-        Ok(true)
+        Err(Error::Limit("no name is free for the old file"))
     }
 
-    /// The first name for a broken file that no file has.
-    fn free_name(&self, name: &str) -> Result<String, Error> {
-        let names = self.names()?;
-
-        iter::successors(Some(1_u64), |number| number.checked_add(1))
-            .map(|number| history::refused(name, number))
-            .find(|free| !names.contains(&free.clone().into_bytes()))
-            .ok_or(Error::Limit("no name is free for the old file"))
+    /// Read a file that breaks a rule of the format. `None` for something else than a file, and
+    /// when the system does not open it.
+    fn read_raw(&self, name: &str) -> Result<Option<Raw>, Error> {
+        match self
+            .files
+            .read(name, limits::COLLECTION_FILE.saturating_add(1))
+        {
+            Ok(Some(Found::File {
+                stamp,
+                bytes,
+                error,
+            })) => Ok(Some(Raw {
+                inode: stamp.inode,
+                bytes: (error.is_none() && bytes.len() <= limits::COLLECTION_FILE).then_some(bytes),
+            })),
+            Ok(None | Some(Found::Other)) => Ok(None),
+            Err(error) if is_unreadable(error) => Ok(None),
+            Err(error) => Err(Error::at("open a file of the store")(error)),
+        }
     }
 
     /// The highest numbers of the collection. A new item must not get the ID of an item that only
     /// a lost file had.
-    fn counters(&self, name: &str, collection: &Collection) -> Result<Counters, Error> {
+    fn counters(&self, stem: &str, collection: &Collection) -> Result<Counters, Error> {
         let mut counters = Counters::default();
         for (file, _) in self.history(collection)? {
             if let Some(older) = self.older(&file, collection)? {
-                counters.add(&file, older.numbers);
+                counters.add(older.numbers);
             }
         }
 
-        let names = self.names()?.into_iter();
-        for file in names.filter_map(|file| String::from_utf8(file).ok()) {
-            if history::is_refused(&file, name) {
+        for file in self.file_names()? {
+            if history::refused_stem(&file) == Some(stem) {
                 self.count_broken(&file, &mut counters)?;
             }
         }
@@ -285,8 +320,8 @@ impl Held {
     /// Count a file whose end can be broken. Nothing else can have its numbers.
     fn count_broken(&self, file: &str, counters: &mut Counters) -> Result<(), Error> {
         let bytes = self.read(file, collection_file::MAGIC, limits::COLLECTION_FILE)?;
-        match bytes.map(|bytes| bytes.and_then(|bytes| CollectionFile::numbers_of(&bytes))) {
-            Some(Ok(numbers)) => counters.add(file, numbers),
+        match bytes {
+            Some(Ok(bytes)) => counters.add_broken(file, &bytes),
             Some(Err(_)) => drop(counters.uncounted.insert(file.to_owned())),
             None => {}
         }

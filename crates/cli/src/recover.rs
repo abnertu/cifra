@@ -38,11 +38,6 @@ pub fn restore(store: &Held, unlocked: &Unlocked, file: &str, time: u64) -> Resu
         ));
     }
 
-    // The file is in its place, so a fault from here on needs a warning and no second try.
-    if let Err(error) = &done.pruned {
-        complain(&format!("an old snapshot stays: {error}"));
-    }
-
     let state = done.current.describe("ok");
     let mut lines = format!("recovered {file}\n{}: {state}", done.current.file);
     if let Some(before) = &done.before {
@@ -51,7 +46,8 @@ pub fn restore(store: &Held, unlocked: &Unlocked, file: &str, time: u64) -> Resu
 
     announce(&lines);
 
-    Ok(done.durable?)
+    // The new file is in its place also after a fault here.
+    Ok(done.result?)
 }
 
 /// The time as `2026-01-01 00:00:00 UTC`.
