@@ -11,7 +11,7 @@ use cifra_crypto::Guarded;
 use rustix::io::Errno;
 
 use crate::error::Error;
-use crate::store::{Candidate, KEY_FILES, NewStore, Pair};
+use crate::store::{Candidate, KEY_FILES, KeyFileName, NewStore, Pair};
 use crate::{Collection, CollectionFile, FileState, Held, KeyFile, Reason, Store, Unlocked};
 
 /// The collection file of a new store.
@@ -37,7 +37,8 @@ impl KeyChange {
         &self.from
     }
 
-    /// Whether somebody waits for a password that the store did not know.
+    /// Whether this brings a password to the store. Nobody proved yet that the bytes in use are
+    /// the newest ones, so it writes over no refused `keys`.
     #[must_use]
     pub fn is_addition(&self) -> bool {
         self.is_addition
@@ -85,15 +86,28 @@ impl Unlocked {
         })
     }
 
+    /// Keep each slot, and only bring both names in order.
+    #[must_use]
+    pub fn keep_all(self) -> KeyChange {
+        KeyChange {
+            to: None,
+            slot: self.slot,
+            is_addition: false,
+            from: self,
+        }
+    }
+
     /// Take the password of the login: keep only its slot, or add it when it opens none.
     ///
-    /// The addition removes no slot. A later unlock from the disk proves the new one first.
+    /// The addition removes no slot. A later unlock from the disk proves the new one first. With
+    /// `keep_all`, a password that opens a slot removes none either.
     ///
     /// # Errors
     ///
     /// Those of [`Unlocked::add_password`].
-    pub fn log_in(self, password: &Guarded) -> Result<KeyChange, Error> {
+    pub fn log_in(self, password: &Guarded, keep_all: bool) -> Result<KeyChange, Error> {
         match self.clone().opened_by(password) {
+            Ok(opened) if keep_all => Ok(opened.keep_all()),
             Ok(opened) => opened.keep_only(),
             Err(error) if error.is_password() => self.with_new_slot(password),
             Err(error) => Err(error),
@@ -173,21 +187,35 @@ impl Pair {
 }
 
 impl Store {
-    /// Whether the directory is empty, or holds only what a creation leaves that stopped before
-    /// its key file. Nothing is lost with these files, because no password was accepted.
+    /// Refuse a new store unless the directory is empty, or holds only what a creation leaves
+    /// that stopped before its key file. Nothing is lost with these files, because no password was
+    /// accepted.
     ///
     /// # Errors
     ///
-    /// A failed call of the system.
-    pub fn takes_a_store(&self) -> Result<bool, Error> {
+    /// `Error::NotEmpty`, and a failed call of the system.
+    pub fn allow_creation(&self) -> Result<(), Error> {
         let names = self.names()?;
         let is_rest = |name: &Vec<u8>| RESTS.iter().any(|rest| rest.as_bytes() == name);
         let mut others = names.iter().filter(|name| !is_rest(name));
-
-        Ok(match (others.next(), others.next()) {
-            (None, _) => true,
+        let is_free = match (others.next(), others.next()) {
+            (None, _) => return Ok(()),
             (Some(name), None) if name == LOGIN.as_bytes() => self.is_untouched()?,
             _ => false,
+        };
+        if is_free {
+            return Ok(());
+        }
+
+        // The rest of a creation is not the reason when there is another file.
+        let mut others = names.iter().filter(|name| !is_rest(name));
+        let first = others.clone().find(|name| *name != LOGIN.as_bytes());
+
+        Err(Error::NotEmpty {
+            file: first
+                .or_else(|| others.next())
+                .map(|name| name.escape_ascii().to_string())
+                .unwrap_or_default(),
         })
     }
 
@@ -214,7 +242,7 @@ impl Held {
     ///
     /// # Errors
     ///
-    /// `Error::NotEmpty` unless [`Store::takes_a_store`], and each error of a write.
+    /// `Error::NotEmpty` unless [`Store::allow_creation`] agrees, and each error of a write.
     pub fn fill_new(&self, new: NewStore) -> Result<(Unlocked, Result<(), Error>), Error> {
         let master = Arc::clone(&new.master);
         let keys = new.keys.clone();
@@ -240,9 +268,7 @@ impl Held {
 
     /// Remove what a creation left that stopped, so that a new one starts from nothing.
     pub(crate) fn clear_rest(&self) -> Result<(), Error> {
-        if !self.takes_a_store()? {
-            return Err(Error::NotEmpty);
-        }
+        self.allow_creation()?;
 
         match self.files.unlink(LOGIN) {
             Ok(()) | Err(Errno::NOENT) => Ok(()),
@@ -259,7 +285,8 @@ impl Held {
     ///
     /// Inside the result: `Error::Changed` when a reader would not choose the file that opened.
     /// `Error::Occupied` for a `keys.copy` that can be better or that the system cannot read,
-    /// `Reason::Version` and `Error::KeysUnreadable`. The files keep their bytes after these.
+    /// `Reason::Version` and `Error::KeysUnreadable`. An addition also refuses each other `keys`
+    /// that is refused, with its reason. The files keep their bytes after these.
     /// `Error::CopyStale` when only `keys` is safe, and each other error of a write.
     pub fn change_keys(
         &self,
@@ -286,6 +313,8 @@ impl Held {
         is_addition: bool,
     ) -> Result<(), Error> {
         self.require_place()?;
+        // One request with a password runs at a time, and a lock stops it before this place. So
+        // nothing should come here with an older key file. This check keeps a slot when it does.
         let is_known = collection
             .source_keys()
             .is_some_and(|keys| keys.bytes == unlocked.chosen.file.bytes());
@@ -300,7 +329,18 @@ impl Held {
             pair = self.read_pair()?;
         }
 
+        if is_addition && matches!(pair.keys, Candidate::Refused(_)) {
+            // The memory has the bytes of a file that decayed since the unlock.
+            self.write_back_keys(collection)?;
+            pair = self.read_pair()?;
+        }
+
         pair.allow_repair(&unlocked.chosen.file)?;
+        if is_addition && let Candidate::Refused(reason) = pair.keys {
+            // A password from a terminal can open an old copy beside a newer broken `keys`.
+            return Err(Error::of_file(KeyFileName::Keys.as_str(), reason));
+        }
+
         let is_new = to.is_some();
         let next = to.unwrap_or_else(|| unlocked.chosen.file.clone());
         let is_right = |file: &Candidate| matches!(file, Candidate::Whole(file) if file.bytes() == next.bytes());

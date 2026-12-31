@@ -97,7 +97,7 @@ fn directory() -> Result<PathBuf, Failure> {
         .ok_or_else(|| Failure::Other("XDG_RUNTIME_DIR is not set to an absolute path".to_owned()))
 }
 
-pub fn busy() -> Failure {
+fn busy() -> Failure {
     Failure::Other("busy: another unlock runs".to_owned())
 }
 

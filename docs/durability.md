@@ -126,14 +126,15 @@ The daemon keeps the key file in step with the login password. One rule comes fi
 - An open keyring that does not know the login password adds it. The next unlock from the disk removes the others.
 - After a write, the memory holds the new key file too. A later write-back then brings no removed slot back.
 - After a failed write, the password that opened last still opens the store, and the memory has the slots that a reader would find.
+- An unlock removes only slots that were there when its request arrived. So it never removes a new password that came while it waited.
 
-A login password also repairs the pair, because it opened the bytes in use. The daemon writes over a name that is missing, broken or an older `keys.copy`. It writes neither file in these states:
+A login password that opens a slot also repairs the pair, because it opened the bytes in use. The daemon writes over a name that is missing, broken or an older `keys.copy`. It writes neither file in these states:
 
 - `keys.copy` is whole and not older, or has another store ID.
 - `keys.copy` or `keys` is of a later version, or the system cannot read it.
 - A reader would choose another file than the one in memory.
 
-A password from a terminal repairs nothing. It can be an old one that opens an old `keys.copy` beside a broken newer `keys`.
+A password from a terminal repairs nothing. It can be an old one that opens an old `keys.copy` beside a broken newer `keys`. For the same reason, a new password never goes over a refused `keys`. The daemon first brings back a `keys` that decayed since the unlock.
 
 ### When a step fails
 

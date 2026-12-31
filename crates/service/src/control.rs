@@ -49,7 +49,7 @@ impl Control {
         }
     }
 
-    /// The count of the locks. Ask for it before a password hash.
+    /// The count of the locks. Ask for it when a request with a password arrives.
     ///
     /// # Errors
     ///
@@ -71,16 +71,13 @@ impl Control {
         self.unless_locked(seen, |owned| owned.open(hashed)).await
     }
 
-    /// The state of the key file, and the count of the locks. Ask for both before the hash of a
-    /// password of the login.
+    /// The state of the key file. Ask for it before the hash of a password of the login.
     ///
     /// # Errors
     ///
     /// `Ended`.
-    pub async fn key_state(&self) -> Result<(KeyState, Locks), Ended> {
-        self.owner
-            .send(|owned| (owned.keyring().key_state(), Locks(owned.locks())))
-            .await
+    pub async fn key_state(&self) -> Result<KeyState, Ended> {
+        self.owner.send(|owned| owned.keyring().key_state()).await
     }
 
     /// Take the password of the login, after its hash.

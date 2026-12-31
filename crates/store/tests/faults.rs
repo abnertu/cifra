@@ -604,8 +604,9 @@ mod tests {
         ] {
             let directory = FaultFs::with(&state);
             let store = hold(&directory);
-            assert!(!store.takes_a_store().unwrap(), "{:?}", state.keys());
-            assert!(matches!(create(&store), Err(Error::NotEmpty)));
+            let refused = store.allow_creation().unwrap_err();
+            assert!(matches!(&refused, Error::NotEmpty { file } if state.contains_key(file)));
+            assert!(matches!(create(&store), Err(Error::NotEmpty { .. })));
             assert!(directory.files() == state);
         }
     }
@@ -799,6 +800,35 @@ mod tests {
         let change = unlocked.add_password(&two).unwrap();
         assert!(store.change_keys(&mut login, change).1.is_err());
         assert!(directory.files() == whole);
+    }
+
+    #[test]
+    fn no_addition_writes_over_a_refused_key_file() {
+        let (files, _) = new_store();
+        let mut broken = files.clone();
+        flip(broken.get_mut("keys").unwrap());
+        let directory = FaultFs::with(&broken);
+        let store = hold(&directory);
+        let opened = store.unlock(&password("one")).unwrap();
+        let mut login = store.collection("login", &opened).unwrap();
+        for text in ["one", "two"] {
+            let change = opened.clone().add_password(&password(text)).unwrap();
+            let (now, result) = store.change_keys(&mut login, change);
+            assert!(matches!(result, Err(Error::Refused { file, .. }) if file == "keys"));
+            assert_eq!(now.slots(), 1);
+            assert!(directory.files() == broken);
+        }
+
+        // The memory has the bytes of a file that decayed since the unlock.
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        let opened = store.unlock(&password("one")).unwrap();
+        let mut login = store.collection("login", &opened).unwrap();
+        directory.decay("keys", |bytes| flip(bytes));
+        let change = opened.add_password(&password("two")).unwrap();
+        store.change_keys(&mut login, change).1.unwrap();
+        assert_equal_key_files(&directory.files());
+        assert!(Passwords::default().opens(&directory.files(), "two"));
     }
 
     #[test]

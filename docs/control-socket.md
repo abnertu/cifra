@@ -54,13 +54,17 @@ A password goes from guarded memory to the socket, and from the socket to guarde
 | 6 | `repair-password` | The length of the old password in 4 bytes, the old password and that of the login | `cifra repair-password` |
 
 - The daemon computes a password hash beside its other work. One request with a password runs at a time.
+  - An `unlock-login` waits for its turn. A lock that arrives meanwhile stops it, with the answer 2.
+  - Each other request with a password answers 4, and its client can ask again.
 - **`unlock`** of an open keyring checks the password and changes nothing. The collection in memory can be better than a decayed file.
 - **`unlock-login`** trusts the client that this is the password of the login. A program of the same user can lie, and the open keyring gives it each secret anyway.
   - An empty directory gets a store with this password. So does one with only the rest of a creation that stopped before its key file.
   - When the password opens a slot, the keyring opens. The daemon then removes each other slot and [repairs the pair](durability.md#the-passwords-of-the-key-file). A fault of this stops no unlock, and `status` shows it.
   - When no slot opens, an open keyring adds the password. A locked one answers 9.
+  - It removes no slot when a new password came after its arrival. The next unlock of the screen removes the old ones.
 - **`add-password`** adds a slot to an open keyring, and removes none that opened last. Without a store, the answer is 0, because nothing has to follow the login.
 - **`repair-password`** opens the keyring with the old password and adds that of the login. The old one still opens the store, so a mistyped password costs nothing.
+- A new password writes over no `keys` that is refused, because that file can hold the slot of a newer password. The answer names the fault of `keys` ([A refused key file](#a-refused-key-file)).
 - **`lock`** drops the keys and answers 0, also when the keyring was locked. A file that the lock could not save shows in `status`.
 - **`status`** answers while a password hash runs.
 
@@ -70,13 +74,15 @@ A password goes from guarded memory to the socket, and from the socket to guarde
 
 1. It takes the real user and group IDs, because `passwd` starts it with the rights of root. For the real user root, it sends nothing.
 2. It turns off core dumps, and starts a limit of 20 seconds for the whole program.
-3. It reads the password up to the end of its input. It never asks for one.
-4. It connects to `$XDG_RUNTIME_DIR/cifra/control`, or to `/run/user/<user ID>/cifra/control` without that variable. The socket must belong to the same user.
-5. It sends the request, and asks again while the daemon is busy.
+3. It compares `PAM_USER` with the name of the real user in `/etc/passwd`. For another account, such as in `su`, it sends nothing and ends with 0.
+4. It reads the password up to the end of its input. It never asks for one.
+5. It connects to `$XDG_RUNTIME_DIR/cifra/control`, or to `/run/user/<user ID>/cifra/control` without that variable. The socket must belong to the same user.
+6. It sends the request, and asks again while the daemon is busy.
 
 - `unlock --pam` prints nothing.
 - `add-password --pam` prints one line when the keyring did not take the password. The line says what to do.
 - Root can change the password of another user. The line then says that the keyring keeps the old one.
+- A user who is not in `/etc/passwd`, such as one of a directory service, gets no unlock. `add-password --pam` says so.
 - Another `PAM_TYPE` gives the exit status 2.
 
 ## When the keyring has another password
@@ -97,6 +103,14 @@ If nobody knows the old password, such as after a reset by root:
 
 The old store opens again when its password comes back.
 
+### A refused key file
+
+A `keys` that is refused can be newer than the `keys.copy` that opened. When a new password meets one:
+
+1. Lock and unlock the screen. When the password of the login opens `keys.copy`, this repairs `keys`.
+2. If the state stays, stop the daemon and run `cifra verify --repair` with the last password that opened the keyring. This gives up the slots of the refused file.
+3. Start the daemon, and run `cifra repair-password`.
+
 ## Report
 
 The report is text with one fact in each line, in this order. It holds no label, no attribute and no secret.
@@ -116,7 +130,7 @@ history: ok | failed (<kind>)
 healed: no | yes
 unsaved: no | yes (<kind>)
 key file update: ok | failed (<kind>)
-last unlock: none | ok | wrong password | stale password | refused | resources | failed
+last unlock: none | ok | wrong password | stale password | no store | refused (<reason>) | resources | failed
 last password change: none | ok | failed (<reason>)
 attention: <count>
 ```
@@ -133,7 +147,7 @@ attention: <count>
   - `healed: yes`. The daemon brought back a collection file or a key file that the disk lost.
   - `unsaved: yes`. A lock dropped changes that the disk does not have ([Durability](durability.md#before-the-memory-goes)).
   - `key file update: failed`. An old password can still open the store, or `keys.copy` is not the same. The next unlock of the screen tries again.
-  - `last unlock: stale password`.
+  - `last unlock: stale password` or `refused`. The reason names the file, also one in the directory that keeps a new store out.
   - `last password change: failed`. This stays until an unlock of the screen or a repair brings the keyring in step.
 - A stopped collection that an older file can bring back names `cifra recover`.
 - A data directory without a store has no lines for its files.

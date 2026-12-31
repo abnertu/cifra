@@ -4,8 +4,7 @@ use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{fs, process};
 
@@ -13,8 +12,8 @@ use cifra_control::{
     Answer, Code, HEAD, Kind, LARGEST_ANSWER, LENGTH, LONGEST_PASSWORD, Report, Request, SOCKET,
 };
 use cifra_crypto::{Fault, Guarded, memory_locked};
-use cifra_service::keyring::{Act, KeyState};
-use cifra_service::{Control, Ended};
+use cifra_service::keyring::{Act, KeyState, Proof};
+use cifra_service::{Control, Ended, Locks};
 use cifra_store::vfs::{RealFs, Vfs};
 use cifra_store::{Error, Store, Unlocked};
 use rustix::io::Errno;
@@ -72,10 +71,11 @@ impl Socket {
         let daemon = Arc::new(Daemon {
             control,
             store,
-            is_unlocking: AtomicBool::new(false),
+            turn: Semaphore::new(1),
             results: Mutex::new(Results {
-                unlock: "none",
+                unlock: ("none".to_owned(), false),
                 change: Changed::None,
+                added: None,
             }),
         });
         let places = Arc::new(Semaphore::new(CONNECTIONS));
@@ -107,17 +107,9 @@ struct Daemon {
     control: Control,
     /// The directory of the store.
     store: PathBuf,
-    is_unlocking: AtomicBool,
+    /// The one request with a password that runs.
+    turn: Semaphore,
     results: Mutex<Results>,
-}
-
-/// Marks the one unlock that runs, until it goes.
-struct Running<'a>(&'a AtomicBool);
-
-impl Drop for Running<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
 }
 
 impl Daemon {
@@ -127,7 +119,8 @@ impl Daemon {
             return Ok(());
         }
 
-        let end = Instant::now() + PATIENCE;
+        let arrival = Instant::now();
+        let end = arrival + PATIENCE;
         let mut head = [0; HEAD];
         timeout_at(end.into(), connection.read_exact(&mut head)).await??;
         let (code, mut text) = match Request::decode(&head) {
@@ -143,7 +136,7 @@ impl Daemon {
                     (connection, passwords) =
                         read_passwords(connection, kind, request.length(), end).await?;
                     match passwords {
-                        Ok(Some(passwords)) => self.take(kind, passwords).await,
+                        Ok(Some(passwords)) => self.take(kind, passwords, arrival).await,
                         Ok(None) => (Code::Malformed, String::new()),
                         Err(fault) => (Code::Resources, fault.to_string()),
                     }
@@ -160,17 +153,25 @@ impl Daemon {
 
     /// Act on the passwords, one request at a time. Each hash runs on another thread, so the
     /// daemon answers meanwhile.
-    async fn take(&self, kind: Kind, passwords: Passwords) -> Outcome {
+    ///
+    /// An unlock of the screen waits for its turn here. Its arrival would be lost if the client
+    /// asked again, and each lock and each new password after the arrival counts.
+    async fn take(&self, kind: Kind, passwords: Passwords, arrival: Instant) -> Outcome {
         let act = passwords.act;
-        let (code, text) = if self.is_unlocking.swap(true, Ordering::AcqRel) {
-            (Code::Busy, "busy: another unlock runs".to_owned())
+        let Ok(seen) = self.control.locks().await else {
+            return ended();
+        };
+        let turn = if kind == Kind::UnlockLogin {
+            self.turn.acquire().await.ok()
         } else {
-            let _running = Running(&self.is_unlocking);
-            if kind == Kind::Unlock {
-                self.hash_and_open(passwords.login).await
-            } else {
-                self.hash_and_take(passwords).await
-            }
+            self.turn.try_acquire().ok()
+        };
+        let (code, text) = if turn.is_none() {
+            (Code::Busy, "busy: another unlock runs".to_owned())
+        } else if kind == Kind::Unlock {
+            self.hash_and_open(passwords.login, seen).await
+        } else {
+            self.hash_and_take(passwords, seen, arrival).await
         };
         self.record(kind, act, code, &text);
 
@@ -180,34 +181,36 @@ impl Daemon {
     /// Keep the result for the report.
     fn record(&self, kind: Kind, act: Act, code: Code, text: &str) {
         let is_done = code == Code::Done;
-        let mut results = self.results.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut results = self.results();
         match act {
             Act::Add if is_done => results.change = Changed::Done,
             Act::Add => results.change = Changed::Failed(text.to_owned()),
             // The keyring has the password of the login now.
             Act::LogIn | Act::Repair if is_done => {
-                results.unlock = "ok";
+                results.unlock = ("ok".to_owned(), false);
                 if kind != Kind::Unlock && matches!(results.change, Changed::Failed(_)) {
                     results.change = Changed::None;
                 }
             }
             Act::Repair => {}
             Act::LogIn => {
-                results.unlock = match code {
-                    Code::WrongPassword => "wrong password",
-                    Code::StalePassword => STALE,
-                    Code::Refused | Code::NoStore => "refused",
-                    Code::Resources => "resources",
+                let (unlock, needs_person) = match code {
+                    Code::WrongPassword => ("wrong password".to_owned(), false),
+                    Code::StalePassword => (STALE.to_owned(), true),
+                    Code::Refused => (format!("refused ({text})"), true),
+                    Code::NoStore => ("no store".to_owned(), false),
+                    Code::Resources => ("resources".to_owned(), false),
                     // The client tries again, and the running unlock gives the result.
                     Code::Busy => return,
-                    _ => "failed",
+                    _ => ("failed".to_owned(), false),
                 };
+                results.unlock = (unlock, needs_person);
             }
         }
     }
 
-    async fn hash_and_take(&self, passwords: Passwords) -> Outcome {
-        let Ok((state, seen)) = self.control.key_state().await else {
+    async fn hash_and_take(&self, passwords: Passwords, seen: Locks, arrival: Instant) -> Outcome {
+        let Ok(state) = self.control.key_state().await else {
             return ended();
         };
         let act = passwords.act;
@@ -226,21 +229,27 @@ impl Daemon {
         }
 
         let store = self.store.clone();
-        let proof = spawn_blocking(move || passwords.prove(state, &store)).await;
+        // This unlock removes only passwords that were there at its arrival.
+        let keep_all = self.results().added.is_some_and(|added| added >= arrival);
+        let proof = spawn_blocking(move || passwords.prove(state, &store, keep_all)).await;
         let Ok(proof) = proof else {
             return faulted();
         };
+        let is_addition = matches!(&proof, Ok(Proof::Change(change)) if change.is_addition());
 
-        match self.control.take_password(act, proof, seen).await {
+        let taken = self.control.take_password(act, proof, seen).await;
+        if is_addition {
+            // Also after a fault, because the new slot can be in place then.
+            self.results().added = Some(Instant::now());
+        }
+
+        match taken {
             Ok(()) => (Code::Done, String::new()),
             Err(fault) => (fault.code, fault.text),
         }
     }
 
-    async fn hash_and_open(&self, password: Guarded) -> Outcome {
-        let Ok(seen) = self.control.locks().await else {
-            return ended();
-        };
+    async fn hash_and_open(&self, password: Guarded, seen: Locks) -> Outcome {
         let store = self.store.clone();
         let hashed = spawn_blocking(move || open_key_file(&store, &password)).await;
         // Only a panic gives this error, and the hook has printed its place.
@@ -252,6 +261,10 @@ impl Daemon {
             Ok(()) => (Code::Done, String::new()),
             Err(fault) => (fault.code, fault.text),
         }
+    }
+
+    fn results(&self) -> MutexGuard<'_, Results> {
+        self.results.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn report(&self) -> Outcome {
@@ -274,7 +287,7 @@ impl Daemon {
             report.add("store", "none", false);
         }
 
-        let is_unlocking = self.is_unlocking.load(Ordering::Acquire);
+        let is_unlocking = self.turn.available_permits() == 0;
         report.add(
             "unlock",
             if is_unlocking { "running" } else { "idle" },
@@ -287,8 +300,9 @@ impl Daemon {
             !is_locked,
         );
         report.extend(&store.lines);
-        let results = self.results.lock().unwrap_or_else(PoisonError::into_inner);
-        report.add("last unlock", results.unlock, results.unlock == STALE);
+        let results = self.results();
+        let (unlock, needs_person) = &results.unlock;
+        report.add("last unlock", unlock, *needs_person);
         match &results.change {
             Changed::None => report.add("last password change", "none", false),
             Changed::Done => report.add("last password change", "ok", false),
@@ -307,8 +321,11 @@ const STALE: &str = "stale password. Run `cifra repair-password` with the last p
 
 /// The results of the last requests with a password, for the report.
 struct Results {
-    unlock: &'static str,
+    /// The last unlock, and whether it needs a person.
+    unlock: (String, bool),
     change: Changed,
+    /// When the last change of the key file that brings a password ended.
+    added: Option<Instant>,
 }
 
 /// The result of the last password that `passwd` sent.

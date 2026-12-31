@@ -44,7 +44,10 @@ pub enum Error {
         file: String,
     },
     /// The directory of a new store holds a file that no stopped creation left.
-    NotEmpty,
+    NotEmpty {
+        /// The name of one, with each unusual character escaped.
+        file: String,
+    },
     /// The new file is in place, and a power loss can bring the old one back.
     NotDurable(io::Error),
     /// `keys` is new and in place, but not the copy, which can still hold a slot that the change
@@ -132,9 +135,11 @@ impl fmt::Display for Error {
             Self::Directory => formatter.write_str(
                 "the data directory must belong to you and have mode 0700, without a link",
             ),
-            Self::NotEmpty => {
-                formatter.write_str("the data directory holds files that no new store may replace")
-            }
+            Self::NotEmpty { file } => write!(
+                formatter,
+                "{file}: the data directory holds this, so it takes no new store. Move it to \
+                 another place, and try again"
+            ),
             Self::NotDurable(error) => write!(
                 formatter,
                 "not durable: the new file is in place, but a power loss can bring the old one \

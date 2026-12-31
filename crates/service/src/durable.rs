@@ -652,6 +652,7 @@ fn code(error: &Error, has_store: bool) -> Code {
             reason: Reason::Password,
             ..
         } => Code::WrongPassword,
+        Error::NotEmpty { .. } => Code::Refused,
         _ if !has_store => Code::NoStore,
         Error::Refused { .. }
         | Error::Missing { .. }

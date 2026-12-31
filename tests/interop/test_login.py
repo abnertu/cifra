@@ -6,6 +6,7 @@ variables of PAM. The directory of the socket is that of the test.
 """
 
 import os
+import pwd
 import resource
 import shutil
 import signal
@@ -24,6 +25,7 @@ NEW = b"synthetic-new"
 MISTYPED = b"synthetic-mistyped"
 KEY_FILES = ("keys", "keys.copy")
 STAGES = {"unlock": "auth", "add-password": "password"}
+USER = pwd.getpwuid(os.getuid()).pw_name
 
 
 def helper(command: str, password: bytes, stage: str = "") -> subprocess.CompletedProcess[str]:
@@ -34,13 +36,20 @@ def helper(command: str, password: bytes, stage: str = "") -> subprocess.Complet
     return subprocess.CompletedProcess(process.args, process.returncode, output.decode())
 
 
-def start_helper(command: str, stage: str = "") -> subprocess.Popen[bytes]:
-    """Start the helper with the environment of `pam_exec`."""
+def start_helper(
+    command: str, stage: str = "", *, user: str = USER, before: str = ""
+) -> subprocess.Popen[bytes]:
+    """Start the helper with the environment of `pam_exec`, after a line of the shell."""
+    program = [CIFRA, command, "--pam"]
+    if before:
+        program = ["bash", "-c", f'{before}\nexec "$@"', "bash", *program]
+
     return subprocess.Popen(
-        [CIFRA, command, "--pam"],
+        program,
         env={
             "PAM_TYPE": stage or STAGES[command],
-            "PAM_USER": "synthetic",
+            "PAM_USER": user,
+            "PATH": os.environ["PATH"],
             "XDG_RUNTIME_DIR": os.environ["XDG_RUNTIME_DIR"],
         },
         stdin=subprocess.PIPE,
@@ -55,10 +64,10 @@ class LoginTest(DurableTest):
         result = helper("unlock", password)
         self.assertEqual((result.returncode, result.stdout), (status, ""))
 
-    def change_password(self, password: bytes, reason: str = "") -> None:
+    def change_password(self, password: bytes, reason: str = "", status: int = 1) -> None:
         """Run `passwd`. The helper prints one line when the keyring does not follow."""
         result = helper("add-password", password)
-        self.assertEqual(result.returncode, 1 if reason else 0, result.stdout)
+        self.assertEqual(result.returncode, status if reason else 0, result.stdout)
         if reason:
             self.assertEqual(result.stdout.count("\n"), 1)
             self.assertIn("did not take the new password", result.stdout)
@@ -133,6 +142,20 @@ class LoginCreateTest(LoginTest):
         self.assertEqual(set(self.snapshot()), {*KEY_FILES, "login.collection"})
         self.assertTrue(self.opens(PASSWORD))
 
+    def test_a_foreign_file_has_a_name_in_the_report(self) -> None:
+        self.kill()
+        (self.store / "notes.txt").write_bytes(b"a file of a person")
+        self.start()
+        self.assertEqual(self.report()["attention"], "0")
+        self.log_in(PASSWORD, status=6)
+        self.assertEqual(set(self.snapshot()), {"notes.txt"})
+        report = self.report(status=6)
+        self.assertRegex(report["last unlock"], r"^refused \(notes\.txt: ")
+        self.assertEqual(report["attention"], "1")
+        (self.store / "notes.txt").unlink()
+        self.log_in(PASSWORD)
+        self.assertEqual(self.report()["attention"], "0")
+
     def test_older_files_are_a_store(self) -> None:
         first = self.other / "login.collection"
         for name in (
@@ -187,6 +210,41 @@ class PasswdTest(LoginTest):
         self.log_in(NEW)
         self.assertEqual(self.snapshot(), before)
 
+    def test_a_second_change_in_one_session(self) -> None:
+        self.log_in(PASSWORD)
+        self.change_password(NEW)
+        self.log_in(NEW)
+        self.assertEqual(self.slots(), 1)
+        self.change_password(b"synthetic-third")
+        self.assertTrue(self.opens(NEW))
+        self.assertTrue(self.opens(b"synthetic-third"))
+
+    def test_a_password_in_two_parts(self) -> None:
+        self.log_in(PASSWORD)
+        process = start_helper("add-password")
+        self.addCleanup(process.kill)
+        assert process.stdin
+        process.stdin.write(NEW[:4])
+        process.stdin.flush()
+        time.sleep(0.5)
+        output, _ = process.communicate(NEW[4:], timeout=60)
+        self.assertEqual((process.returncode, output), (0, b""))
+        self.assertTrue(self.opens(NEW))
+
+    def test_the_password_of_another_account(self) -> None:
+        self.unlock()
+        before = self.snapshot()
+        for command in STAGES:
+            for user in ("root", "synthetic-other"):
+                with self.subTest(command, user=user):
+                    process = start_helper(command, user=user)
+                    output, _ = process.communicate(NEW, timeout=60)
+                    self.assertEqual((process.returncode, output), (0, b""))
+                    self.assertEqual(self.snapshot(), before)
+
+        report = self.report()
+        self.assertEqual((report["last password change"], report["last unlock"]), ("none", "ok"))
+
 
 class StalePasswordTest(LoginTest):
     def setUp(self) -> None:
@@ -220,6 +278,10 @@ class StalePasswordTest(LoginTest):
         self.assertEqual(self.report()["attention"], "0")
         for password in (PASSWORD, MISTYPED, NEW):
             self.assertTrue(self.opens(password))
+
+        # An open keyring checks the old password too.
+        self.assertIn("password", self.repair(b"unknown", b"synthetic-third", status=5))
+        self.assertFalse(self.opens(b"synthetic-third"))
 
         # This password opens a slot already.
         before = self.snapshot()
@@ -322,6 +384,28 @@ class LoginRepairTest(LoginTest):
                 before = self.snapshot()
                 self.unlock()
                 self.assertEqual(self.snapshot(), before)
+
+    def test_no_addition_writes_over_a_refused_key_file(self) -> None:
+        # The broken file can hold the only slot of a newer password.
+        broken = self.newer[:-1] + bytes([self.newer[-1] ^ 1])
+        additions = {
+            "repair": lambda: self.cifra(
+                "repair-password", text=b"\n".join((PASSWORD, NEW, b"")), status=6
+            ),
+            "passwd": lambda: (self.unlock(), self.change_password(NEW, "keys: refused", 6)),
+            "login": lambda: (self.unlock(), self.log_in(NEW, status=6)),
+        }
+        for name, add in additions.items():
+            with self.subTest(name):
+                self.set_keys(broken, self.first)
+                before = self.snapshot()
+                add()
+                self.assertEqual(self.snapshot(), before)
+                self.assert_locked(False)
+
+        # Only a login password that opens the copy vouches for it.
+        self.log_in(PASSWORD)
+        self.assertEqual((self.store / "keys").read_bytes(), self.first)
 
     def test_a_login_repairs_the_pair(self) -> None:
         for keys, copy in self.pairs():
@@ -444,6 +528,61 @@ class FailedPasswordChangeTest(LoginTest):
         self.log_in(NEW, status=1)
 
 
+class SlowLoginTest(LoginTest):
+    """A request that comes while a password hash runs."""
+
+    cost = ("--kdf-memory", "512", "--kdf-passes", "10")
+    synthetic = False
+
+    def start_hash(self, command: str, password: bytes) -> subprocess.Popen[bytes]:
+        """Start the helper, and wait until the daemon computes its hash."""
+        process = self.send(command, password)
+        while self.report()["unlock"] != "running":
+            self.assertIsNone(process.poll(), "the helper ended before its status")
+
+        return process
+
+    def send(self, command: str, password: bytes) -> subprocess.Popen[bytes]:
+        """Start the helper with its whole input."""
+        process = start_helper(command)
+        self.addCleanup(process.kill)
+        assert process.stdin
+        process.stdin.write(password)
+        process.stdin.close()
+
+        return process
+
+    def assert_end(self, process: subprocess.Popen[bytes], status: int) -> None:
+        assert process.stdout
+        with process.stdout as output:
+            self.assertEqual(process.wait(timeout=60), status, output.read())
+
+    def test_a_lock_wins_against_a_login(self) -> None:
+        login = self.start_hash("unlock", PASSWORD)
+        self.cifra("lock")
+        self.assert_end(login, 1)
+        self.assert_locked(True)
+
+        # The second login waits behind the first one, and the lock counts for both.
+        first = self.start_hash("unlock", PASSWORD)
+        second = self.send("unlock", PASSWORD)
+        time.sleep(0.5)
+        self.cifra("lock")
+        self.assert_end(first, 1)
+        self.assert_end(second, 1)
+        self.assert_locked(True)
+
+    def test_a_login_that_waits_keeps_the_new_password(self) -> None:
+        self.log_in(PASSWORD)
+        change = self.start_hash("add-password", NEW)
+        login = self.send("unlock", PASSWORD)
+        self.assert_end(change, 0)
+        self.assert_end(login, 0)
+        self.assertTrue(self.opens(NEW))
+        self.log_in(NEW)
+        self.assertEqual(self.slots(), 1)
+
+
 class BusyTest(DaemonTest):
     """The helper asks again while another password hash runs."""
 
@@ -521,7 +660,32 @@ class HelperLimitTest(LoginTest):
         self.assertLess(time.monotonic() - start, 22)
 
     def test_an_input_that_stays_open(self) -> None:
-        self.assert_ends(*map(start_helper, STAGES))
+        processes = list(map(start_helper, STAGES))
+        for process in processes:
+            self.assert_hidden(process.pid)
+
+        self.assert_ends(*processes)
+
+    def assert_hidden(self, process: int) -> None:
+        """No core dump and no program of the user gets the memory of the process."""
+        directory = Path(f"/proc/{process}")
+        deadline = time.monotonic() + 10
+        # A file of a process that is not dumpable belongs to root.
+        while (directory / "environ").stat().st_uid == os.getuid():
+            self.assertLess(time.monotonic(), deadline, "the process stays dumpable")
+            time.sleep(0.02)
+
+        self.assertRegex((directory / "limits").read_text(), r"Max core file size +0 +0 ")
+
+    def test_no_further_thread(self) -> None:
+        self.log_in(PASSWORD)
+        for command in STAGES:
+            process = start_helper(command, before="ulimit -u 1")
+            output, _ = process.communicate(NEW, timeout=60)
+            self.assertEqual(process.returncode, 1, output)
+            lines = output.decode().splitlines()
+            self.assertEqual(len(lines), 1 if command == "add-password" else 0, lines)
+            self.assertTrue(all("did not take the new password" in line for line in lines))
 
     def test_a_daemon_that_hangs(self) -> None:
         self.daemon.send_signal(signal.SIGSTOP)

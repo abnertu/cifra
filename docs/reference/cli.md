@@ -40,7 +40,7 @@ Options:
 ```text
 Make a store with one password and the empty collection `login`.
 
-The data directory must be absent or empty.
+The data directory must be absent or empty. It can also hold what a creation left that stopped before its key file.
 
 Usage: cifra init [OPTIONS]
 
@@ -162,7 +162,7 @@ Options:
 ```text
 Open the keyring of the daemon with a password.
 
-An unlock of an open keyring checks the password and changes nothing.
+An unlock of an open keyring checks the password. Without `--pam`, it changes no file.
 
 Usage: cifra unlock [OPTIONS]
 
@@ -170,7 +170,7 @@ Options:
       --pam
           Read the password of the login that `pam_exec` gives, and print nothing.
 
-          This makes the store when there is none, and removes each other password.
+          This makes the store when there is none. A password that opens the store stays as the only one. An open keyring takes one that it does not know, and the next unlock removes the others.
 
   -h, --help
           Print help (see a summary with '-h')

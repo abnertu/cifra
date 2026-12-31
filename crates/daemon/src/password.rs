@@ -19,8 +19,9 @@ pub struct Passwords {
 
 impl Passwords {
     /// Compute the hashes. An open keyring counts as it is in memory, and a locked one as it is
-    /// at the path.
-    pub fn prove(&self, state: KeyState, store: &Path) -> Result<Proof, Error> {
+    /// at the path. With `keep_all`, a password that opens a slot removes no other one.
+    pub fn prove(&self, state: KeyState, store: &Path, keep_all: bool) -> Result<Proof, Error> {
+        let has_no_store = matches!(state, KeyState::NoStore);
         let known = match state {
             KeyState::Open(unlocked) => Some(unlocked),
             _ => None,
@@ -29,16 +30,27 @@ impl Passwords {
             (Some(old), Some(known)) => known.opened_by(old)?.add_password(&self.login)?,
             (Some(old), None) => Store::open(store)?.unlock(old)?.add_password(&self.login)?,
             (None, Some(known)) if self.act == Act::Add => known.add_password(&self.login)?,
-            (None, Some(known)) => known.log_in(&self.login)?,
+            (None, Some(known)) => known.log_in(&self.login, keep_all)?,
             (None, None) => {
                 let store = Store::open(store)?;
-                if self.act == Act::LogIn && store.takes_a_store()? {
-                    let new = NewStore::make(&self.login, Cost::DEFAULT, now())?;
+                match store.allow_creation() {
+                    Ok(()) => {
+                        let new = NewStore::make(&self.login, Cost::DEFAULT, now())?;
 
-                    return Ok(Proof::NewStore(new));
+                        return Ok(Proof::NewStore(new));
+                    }
+                    // Without a file of a store, the foreign file is the reason.
+                    Err(error @ Error::NotEmpty { .. }) if has_no_store => return Err(error),
+                    Err(Error::NotEmpty { .. }) => {}
+                    Err(error) => return Err(error),
                 }
 
-                store.unlock(&self.login)?.keep_only()?
+                let opened = store.unlock(&self.login)?;
+                if keep_all {
+                    opened.keep_all()
+                } else {
+                    opened.keep_only()?
+                }
             }
         };
 
