@@ -455,6 +455,7 @@ dependencies = [
  "libfuzzer-sys",
  "operculum-crypto",
  "operculum-service",
+ "operculum-store",
  "operculum-transport",
  "zbus",
 ]

@@ -14,8 +14,30 @@ cargo-fuzz = true
 libfuzzer-sys.workspace = true
 operculum-crypto.workspace = true
 operculum-service.workspace = true
+operculum-store.workspace = true
 operculum-transport.workspace = true
 zbus.workspace = true
+
+[[bin]]
+name = "collection_file"
+path = "fuzz_targets/collection_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "key_file"
+path = "fuzz_targets/key_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "opened_part"
+path = "fuzz_targets/opened_part.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "transfer"

@@ -130,7 +130,8 @@
             installPhase = ''touch "$out"'';
           });
 
-          # Each fuzz target for a short time. The gates of ADR 0008 ask for a long run.
+          # Each fuzz target for a short time, all at once. A runner of GitHub has four cores for the
+          # four targets. The gates of ADR 0008 ask for a long run.
           fuzz-smoke = operculum.overrideAttrs (old: {
             pname = "operculum-fuzz-smoke";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-fuzz ];
@@ -139,9 +140,26 @@
             buildPhase = ''
               targets=$(cargo fuzz list)
               test -n "$targets"
+              # The runs start at the same time, so no run may wait for a build.
+              cargo fuzz build --sanitizer none
+              declare -A runs
               for target in $targets; do
-                cargo fuzz run --sanitizer none "$target" -- -max_total_time=60 -seed=1
+                cargo fuzz run --sanitizer none "$target" -- -max_total_time=60 -seed=1 \
+                  > "$target.log" 2>&1 &
+                runs[$target]=$!
               done
+
+              failed=
+              for target in $targets; do
+                wait "''${runs[$target]}" || failed+=" $target"
+                echo "=== $target"
+                cat "$target.log"
+              done
+
+              if test -n "$failed"; then
+                echo "A finding in:$failed" >&2
+                exit 1
+              fi
             '';
             doCheck = false;
             installPhase = ''touch "$out"'';
