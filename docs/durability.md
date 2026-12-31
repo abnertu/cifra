@@ -115,7 +115,7 @@ An older file still holds an item that a change removed. The last snapshot goes 
 - The command stops when the snapshot of a whole current file would go over another file, whole or refused. It also stops when `<file>` is a directory. It names what is in the way, and changes nothing. Move that file to another place, and try again.
 - A fault after the new file is in its place gives the exit status 1 and a message. `cifra recover` shows the state.
 - A current file of a later version stays, and the command refuses.
-- Cifra never removes a `.refused.<n>`. `status` and `verify` do not check it.
+- Cifra never removes a `.refused.<n>`. `status` and `verify` name it as `kept by a recovery` and do not check it.
 
 ### The passwords of the key file
 

@@ -1295,7 +1295,11 @@ class RecoverTest(RecoverStoreTest):
             self.assertIn(f"the file before it: {refused}\n", output)
             self.assertEqual((self.store / refused).read_bytes(), broken)
 
+        kept = {f"login.collection.refused.{number}": "kept by a recovery" for number in (1, 2, 3)}
+        lines = self.cifra("verify", text=PASSWORD + b"\n").splitlines()
+        self.assertEqual(lines[-3:], [f"{name}: {state}" for name, state in kept.items()])
         self.assert_served(self.before)
+        self.assertLessEqual(kept.items(), self.report().items())
 
     def test_a_missing_file_comes_back(self) -> None:
         self.kill()

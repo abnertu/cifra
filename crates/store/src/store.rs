@@ -75,13 +75,15 @@ pub enum FileState {
     Missing,
     /// The file breaks a rule of the format.
     Refused(Reason),
+    /// A recovery moved this broken file away. No check reads it, and nothing removes it.
+    Kept,
 }
 
 impl FileState {
     /// Whether the file needs no attention.
     #[must_use]
     pub fn is_good(self) -> bool {
-        matches!(self, Self::Whole { .. } | Self::Same)
+        matches!(self, Self::Whole { .. } | Self::Same | Self::Kept)
     }
 }
 
@@ -116,6 +118,7 @@ impl Report {
             FileState::Differs => "differs".to_owned(),
             FileState::Missing => "missing".to_owned(),
             FileState::Refused(reason) => format!("refused ({reason})"),
+            FileState::Kept => "kept by a recovery".to_owned(),
         }
     }
 }
@@ -352,7 +355,8 @@ impl Store {
     }
 
     /// Run the checks without a key on each file: first both key files, then the collections and
-    /// then their history, each in the order of the names.
+    /// then their history, each in the order of the names. The broken files of a recovery follow
+    /// without a check.
     ///
     /// # Errors
     ///
@@ -374,8 +378,23 @@ impl Store {
         let history = self.check_history(&current, check)?;
         reports.extend(current);
         reports.extend(history);
+        reports.extend(self.kept()?);
 
         Ok(reports)
+    }
+
+    /// The broken files that a recovery moved away.
+    fn kept(&self) -> Result<Vec<Report>, Error> {
+        let mut names = self.file_names()?;
+        names.retain(|name| history::refused_stem(name).is_some());
+
+        Ok(names
+            .into_iter()
+            .map(|file| Report {
+                file,
+                state: FileState::Kept,
+            })
+            .collect())
     }
 
     /// Run the checks without a key on both key files.
@@ -469,6 +488,7 @@ impl Store {
         let history = self.check_history(&current, check)?;
         reports.extend(current);
         reports.extend(history);
+        reports.extend(self.kept()?);
 
         Ok(reports)
     }
