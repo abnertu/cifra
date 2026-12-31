@@ -1,5 +1,5 @@
 [package]
-name = "operculum-service"
+name = "cifra-service"
 description = "The five D-Bus interfaces of the Secret Service API over a keyring"
 version.workspace = true
 edition.workspace = true
@@ -10,8 +10,8 @@ publish.workspace = true
 [dependencies]
 async-trait.workspace = true
 futures-util.workspace = true
-operculum-crypto.workspace = true
-operculum-transport.workspace = true
+cifra-crypto.workspace = true
+cifra-transport.workspace = true
 serde.workspace = true
 tokio.workspace = true
 zbus.workspace = true

@@ -1,5 +1,5 @@
 [package]
-name = "operculum-fuzz"
+name = "cifra-fuzz"
 description = "The fuzz targets, which the workspace leaves out of its default members"
 version.workspace = true
 edition.workspace = true
@@ -12,10 +12,10 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys.workspace = true
-operculum-crypto.workspace = true
-operculum-service.workspace = true
-operculum-store.workspace = true
-operculum-transport.workspace = true
+cifra-crypto.workspace = true
+cifra-service.workspace = true
+cifra-store.workspace = true
+cifra-transport.workspace = true
 zbus.workspace = true
 
 [[bin]]

@@ -40,7 +40,7 @@ pub fn make_files(
 
         let end = bytes.len().saturating_sub(HASH);
         bytes.truncate(end);
-        let checksum = operculum_crypto::checksum(&bytes);
+        let checksum = cifra_crypto::checksum(&bytes);
         bytes.extend(checksum);
 
         bytes

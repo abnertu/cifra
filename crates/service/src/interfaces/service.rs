@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use operculum_transport::{DH, PLAIN, Transport};
+use cifra_transport::{DH, PLAIN, Transport};
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant, interface};

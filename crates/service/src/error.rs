@@ -1,6 +1,6 @@
 //! The errors that a client gets.
 
-use operculum_transport::Error as TransferError;
+use cifra_transport::Error as TransferError;
 use zbus::{DBusError, fdo};
 
 use crate::keyring::Refusal;

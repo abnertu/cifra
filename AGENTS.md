@@ -1,6 +1,6 @@
 # AGENTS Instructions
 
-Operculum is a Secret Service provider in Rust. It is not ready for real secrets.
+Cifra is a Secret Service provider in Rust. It is not ready for real secrets.
 
 ## Secrets
 

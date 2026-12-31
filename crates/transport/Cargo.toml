@@ -1,5 +1,5 @@
 [package]
-name = "operculum-transport"
+name = "cifra-transport"
 description = "The session algorithms of the Secret Service API"
 version.workspace = true
 edition.workspace = true
@@ -13,7 +13,7 @@ cbc.workspace = true
 crypto-bigint.workspace = true
 getrandom.workspace = true
 hkdf.workspace = true
-operculum-crypto.workspace = true
+cifra-crypto.workspace = true
 sha2.workspace = true
 zeroize.workspace = true
 

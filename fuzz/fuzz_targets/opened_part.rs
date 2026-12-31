@@ -8,9 +8,9 @@
 use std::collections::BTreeMap;
 use std::process;
 
+use cifra_crypto::{MasterKey, SecretBytes};
+use cifra_store::{Collection, CollectionFile, Failure, Meta, Secret, fuzzing, limits};
 use libfuzzer_sys::fuzz_target;
-use operculum_crypto::{MasterKey, SecretBytes};
-use operculum_store::{Collection, CollectionFile, Failure, Meta, Secret, fuzzing, limits};
 
 const STORE_ID: [u8; 16] = [0; 16];
 

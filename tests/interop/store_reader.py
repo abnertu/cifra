@@ -24,8 +24,8 @@ from argon2.exceptions import HashingError
 from argon2.low_level import Type, hash_secret_raw
 from Crypto.Cipher import ChaCha20_Poly1305
 
-KEYS_MAGIC = bytes.fromhex("894F504B0D0A1A0A")
-COLLECTION_MAGIC = bytes.fromhex("894F50430D0A1A0A")
+KEYS_MAGIC = bytes.fromhex("8943464B0D0A1A0A")
+COLLECTION_MAGIC = bytes.fromhex("894346430D0A1A0A")
 VERSION = 1
 SUFFIX = ".collection"
 
@@ -539,7 +539,7 @@ def _open_slot(key_file: KeyFile, slot: Slot, password: bytes) -> bytes | None:
 
 
 def _has_mac(key_file: KeyFile, master_key: bytes) -> bool:
-    expected = mac(subkey(master_key, b"opkeymac", 0), key_file.data[: -2 * HASH_SIZE])
+    expected = mac(subkey(master_key, b"cfkeymac", 0), key_file.data[: -2 * HASH_SIZE])
 
     return hmac.compare_digest(expected, key_file.mac)
 
@@ -566,7 +566,7 @@ def read_key_file(path: Path, password: bytes) -> tuple[KeyFile, bytes]:
 
 
 def _part_key(collection: SealedCollection, master_key: bytes) -> bytes:
-    return subkey(master_key, b"opcolrec", collection.file_id)
+    return subkey(master_key, b"cfcolrec", collection.file_id)
 
 
 def _open_part(
@@ -638,7 +638,7 @@ def _open_item(collection: SealedCollection, key: bytes, item: SealedItem) -> It
 def open_collection(collection: SealedCollection, master_key: bytes) -> Collection:
     """Check the MAC, and then open both parts of each item."""
     with _refusing(collection.name + SUFFIX):
-        mac_key = subkey(master_key, b"opcolmac", collection.file_id)
+        mac_key = subkey(master_key, b"cfcolmac", collection.file_id)
         expected = mac(mac_key, collection.data[: -2 * HASH_SIZE])
         _demand(hmac.compare_digest(expected, collection.mac), "mac")
         key = _part_key(collection, master_key)

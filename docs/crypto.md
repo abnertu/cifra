@@ -1,6 +1,6 @@
 # Cryptography
 
-Operculum computes no primitive of its own. This table names the library behind each one.
+Cifra computes no primitive of its own. This table names the library behind each one.
 
 | Primitive | Use | Library | Audit |
 | --- | --- | --- | --- |

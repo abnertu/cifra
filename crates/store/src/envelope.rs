@@ -1,6 +1,6 @@
 //! What both kinds of files share: the magic, the version, the MAC and the checksum.
 
-use operculum_crypto::{MacKey, checksum};
+use cifra_crypto::{MacKey, checksum};
 
 use crate::Reason;
 use crate::cursor::Cursor;

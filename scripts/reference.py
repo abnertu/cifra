@@ -143,12 +143,12 @@ def read_help(*command: str) -> str:
 
 def cli() -> str:
     """The reference of the command line. One build puts both programs into one directory."""
-    store = str(Path(DAEMON[0]).with_name("operculum"))
+    store = str(Path(DAEMON[0]).with_name("cifra"))
     section = read_help(store)
     _, _, commands = section.partition("\nCommands:\n")
     names = re.findall(r"^  (\S+)", commands.partition("\n\n")[0], re.MULTILINE)
     if not names:
-        raise SystemExit("operculum --help lists no command")
+        raise SystemExit("cifra --help lists no command")
 
     parts = ["# Command line", section]
     parts += [read_help(store, name) for name in names if name != "help"]

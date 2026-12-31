@@ -2,18 +2,18 @@
 
 # Command line
 
-## operculum
+## cifra
 
 ```text
 Make a store for secrets, check it, and change its password.
 
 Use synthetic secrets only. No part of the code has an independent audit.
 
-The store is the directory `operculum` in `$XDG_DATA_HOME`, or in `~/.local/share` without that variable. Each password is one line of standard input. A terminal does not show it.
+The store is the directory `cifra` in `$XDG_DATA_HOME`, or in `~/.local/share` without that variable. Each password is one line of standard input. A terminal does not show it.
 
 Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 5 for a wrong password, 6 when a file of the store is refused or `keys.copy` is not the same as `keys`.
 
-Usage: operculum <COMMAND>
+Usage: cifra <COMMAND>
 
 Commands:
   init             Make a store with one password and the empty collection `login`
@@ -29,14 +29,14 @@ Options:
           Print version
 ```
 
-### operculum init
+### cifra init
 
 ```text
 Make a store with one password and the empty collection `login`.
 
 The data directory must be absent or empty.
 
-Usage: operculum init [OPTIONS]
+Usage: cifra init [OPTIONS]
 
 Options:
       --kdf-memory <MiB>
@@ -53,14 +53,14 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-### operculum verify
+### cifra verify
 
 ```text
 Open each file of the store, and print its state.
 
 The output holds no label, no attribute and no secret.
 
-Usage: operculum verify [OPTIONS]
+Usage: cifra verify [OPTIONS]
 
 Options:
       --no-password
@@ -75,14 +75,14 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-### operculum change-password
+### cifra change-password
 
 ```text
 Replace a password. The first line of the input is the old one, the second line the new one.
 
 The collections stay as they are. An old copy of the key file still opens with the old password.
 
-Usage: operculum change-password [OPTIONS]
+Usage: cifra change-password [OPTIONS]
 
 Options:
       --kdf-memory <MiB>
@@ -99,14 +99,14 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-## operculumd
+## cifrad
 
 ```text
 Provide the Secret Service API to the programs of a session.
 
 Exit status: 0 after a signal, 1 after a fault, 2 for a wrong option, 3 when another program owns org.freedesktop.secrets, 4 when the bus belongs to a login session.
 
-Usage: operculumd --ephemeral
+Usage: cifrad --ephemeral
 
 Options:
       --ephemeral

@@ -11,7 +11,7 @@ mod group;
 use aes::Aes128;
 use aes::cipher::block_padding::Pkcs7;
 use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
-use operculum_crypto::SecretBytes;
+use cifra_crypto::SecretBytes;
 use zeroize::Zeroizing;
 
 /// The name of the algorithm without encryption.

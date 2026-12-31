@@ -1,6 +1,6 @@
 [package]
-name = "operculum-cli"
-description = "The command line tool for the store of operculum"
+name = "cifra-cli"
+description = "The command line tool for the store of cifra"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,13 +8,13 @@ repository.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "operculum"
+name = "cifra"
 path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
-operculum-crypto.workspace = true
-operculum-store.workspace = true
+cifra-crypto.workspace = true
+cifra-store.workspace = true
 rustix = { workspace = true, features = ["stdio", "termios"] }
 
 [lints]

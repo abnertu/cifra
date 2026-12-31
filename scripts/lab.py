@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Open the shell for the exercises of docs/learn/, or run each exercise.
 
-The shell has a private bus with the daemon on it, a temporary home, and `operculum`
+The shell has a private bus with the daemon on it, a temporary home, and `cifra`
 in its `PATH`. `just lab`
 runs this program. `TEST_DAEMON` holds the command of the daemon, as for the
 interop tests.
@@ -89,7 +89,7 @@ def open_lab() -> Iterator[Path]:
         os.environ |= {
             "HISTFILE": str(daemon.home / "history"),
             "LC_ALL": "C.UTF-8",
-            # One build puts `operculum` beside the daemon.
+            # One build puts `cifra` beside the daemon.
             "PATH": f"{Path(DAEMON[0]).parent}{os.pathsep}{os.environ['PATH']}",
             "PS1": "lab$ ",
             "PYTHONDONTWRITEBYTECODE": "1",

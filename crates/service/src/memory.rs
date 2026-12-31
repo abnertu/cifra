@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use operculum_crypto::SecretBytes;
+use cifra_crypto::SecretBytes;
 
 use crate::keyring::{
     Attributes, CollectionInfo, Edit, ItemId, ItemInfo, Keyring, NewItem, Refusal, Secret, Stored,

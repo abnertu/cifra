@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use operculum_crypto::SecretBytes;
+use cifra_crypto::SecretBytes;
 
 /// The lookup attributes of an item, by name.
 pub type Attributes = HashMap<String, String>;

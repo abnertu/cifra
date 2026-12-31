@@ -1,6 +1,6 @@
 [package]
-name = "operculum-store"
-description = "The key file and the collection files of operculum"
+name = "cifra-store"
+description = "The key file and the collection files of cifra"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-operculum-crypto.workspace = true
+cifra-crypto.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 zeroize.workspace = true
 

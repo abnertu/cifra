@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use operculum_crypto::{MasterKey, init, memory_locked};
+use cifra_crypto::{MasterKey, init, memory_locked};
 
 #[test]
 fn a_key_is_locked_until_it_goes() {

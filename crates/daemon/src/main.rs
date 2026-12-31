@@ -1,4 +1,4 @@
-//! `operculumd` provides `org.freedesktop.secrets` to a desktop session.
+//! `cifrad` provides `org.freedesktop.secrets` to a desktop session.
 
 #![forbid(unsafe_code)]
 
@@ -7,8 +7,8 @@ mod bus;
 use std::panic;
 use std::process::ExitCode;
 
+use cifra_service::MemoryKeyring;
 use clap::Parser;
-use operculum_service::MemoryKeyring;
 use tokio::signal::unix::{SignalKind, signal};
 
 /// Provide the Secret Service API to the programs of a session.
@@ -67,7 +67,7 @@ impl Failure {
                     .to_owned(),
             ),
         };
-        eprintln!("operculumd: {line}");
+        eprintln!("cifrad: {line}");
 
         ExitCode::from(status)
     }
@@ -80,7 +80,7 @@ fn main() -> ExitCode {
     panic::set_hook(Box::new(|panic| {
         let place = panic.location().map(ToString::to_string);
         eprintln!(
-            "operculumd: fault at {}",
+            "cifrad: fault at {}",
             place.as_deref().unwrap_or("an unknown place")
         );
     }));
@@ -105,7 +105,7 @@ async fn run() -> Result<(), Failure> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let connection = bus::connect().await?;
-    let mut tasks = operculum_service::serve(&connection, MemoryKeyring::new()).await?;
+    let mut tasks = cifra_service::serve(&connection, MemoryKeyring::new()).await?;
     bus::request_name(&connection).await?;
 
     // The end of the bus also ends a task, so the order names the right reason.

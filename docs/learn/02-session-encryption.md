@@ -65,7 +65,7 @@ A reader who only listens is a **passive** attacker. A program that changes mess
 
 ### It does not detect a change
 
-AES-CBC hides the content, but it proves nothing about it. Someone can change the ciphertext, and the receiver gets a different secret or a padding fault. An encryption that detects this is called **authenticated**. Operculum will use such a cipher for its files ([ADR 0002](../adr/0002-libsodium-at-rest.md)).
+AES-CBC hides the content, but it proves nothing about it. Someone can change the ciphertext, and the receiver gets a different secret or a padding fault. An encryption that detects this is called **authenticated**. Cifra will use such a cipher for its files ([ADR 0002](../adr/0002-libsodium-at-rest.md)).
 
 ### It hides only the secret
 

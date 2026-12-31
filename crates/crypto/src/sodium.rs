@@ -295,19 +295,19 @@ mod tests {
         let id = 0x0102_0304_0506_0708;
         for (context, id, expected) in [
             (
-                *b"opcolrec",
+                *b"cfcolrec",
                 id,
-                "8feb12df7f900bac77a616e1c8715c56c1a54e76ecb2c89747e0620a5a9e8137",
+                "d36a51f6f0ecaf7e8c8a8afd8d0e4405ea106ab7b788a8ec98ba479f44ff942b",
             ),
             (
-                *b"opcolmac",
+                *b"cfcolmac",
                 id,
-                "4ef127bb1be69eef8657b19efc2d049e4c8d4fd60e5e16fcb136943b392c0409",
+                "03f523065d347e9c1fde7dc227ab7b580edf0e665a2dfe8f32a3a33b154b21bc",
             ),
             (
-                *b"opkeymac",
+                *b"cfkeymac",
                 0,
-                "028fd6cde671bcb02014adf1a2b7b7baf1a012a7e7f04039fa470cfc7e18ea5d",
+                "7c4855de6c195c066074e5cb0ece1723e27d3d4ce74f8008531954977d5cef4f",
             ),
         ] {
             let mut key = [0; KEY];

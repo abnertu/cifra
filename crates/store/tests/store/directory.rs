@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, fs, process};
 
-use operculum_crypto::{Cost, SecretBytes};
-use operculum_store::{
+use cifra_crypto::{Cost, SecretBytes};
+use cifra_store::{
     Collection, Error, FileState, KeyFile, KeyFileName, Meta, Reason, Secret, Store,
 };
 
@@ -19,14 +19,14 @@ impl Temporary {
     fn new() -> Self {
         static NUMBER: AtomicU32 = AtomicU32::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-        let path = env::temp_dir().join(format!("operculum-store-{}-{number}", process::id()));
+        let path = env::temp_dir().join(format!("cifra-store-{}-{number}", process::id()));
         fs::create_dir(&path).unwrap();
 
         Self(path)
     }
 
     fn store(&self) -> (PathBuf, Store) {
-        let path = self.0.join("operculum");
+        let path = self.0.join("cifra");
         let store = Store::create(&path, &password("one"), Cost::FLOOR, TIME).unwrap();
 
         (path, store)

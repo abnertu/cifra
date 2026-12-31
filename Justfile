@@ -24,19 +24,19 @@ fmt:
 # Generate the references in docs/reference/ from a debug build. Run it in `nix develop`.
 docs *options:
     cargo build
-    TEST_DAEMON="{{ justfile_directory() }}/target/debug/operculumd --ephemeral" python3 -B scripts/reference.py {{ options }}
+    TEST_DAEMON="{{ justfile_directory() }}/target/debug/cifrad --ephemeral" python3 -B scripts/reference.py {{ options }}
 
 # Open a shell with the daemon on a private bus, for the exercises in docs/learn/. `just lab --check` runs each exercise. Run it in `nix develop`.
 lab *options:
     cargo build
-    TEST_DAEMON="{{ justfile_directory() }}/target/debug/operculumd --ephemeral" python3 -B scripts/lab.py {{ options }}
+    TEST_DAEMON="{{ justfile_directory() }}/target/debug/cifrad --ephemeral" python3 -B scripts/lab.py {{ options }}
 
 # Run one file of the interop tests against a debug build, such as `just interop clients`. Run it in `nix develop`.
 interop name *options:
     cargo build
-    cargo build -p operculum-store --example synthetic
-    TEST_DAEMON="{{ justfile_directory() }}/target/debug/operculumd --ephemeral" \
-        TEST_OPERCULUM="{{ justfile_directory() }}/target/debug/operculum" \
+    cargo build -p cifra-store --example synthetic
+    TEST_DAEMON="{{ justfile_directory() }}/target/debug/cifrad --ephemeral" \
+        TEST_CIFRA="{{ justfile_directory() }}/target/debug/cifra" \
         TEST_SYNTHETIC="{{ justfile_directory() }}/target/debug/examples/synthetic" \
         python3 -B tests/interop/test_{{ name }}.py {{ options }}
 

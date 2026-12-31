@@ -7,10 +7,10 @@
 use std::process;
 use std::sync::LazyLock;
 
+use cifra_crypto::SecretBytes;
+use cifra_service::WireSecret;
+use cifra_transport::Transport;
 use libfuzzer_sys::fuzz_target;
-use operculum_crypto::SecretBytes;
-use operculum_service::WireSecret;
-use operculum_transport::Transport;
 use zbus::wire::{LE, serialized};
 
 /// One session for all inputs, because an exchange takes most of the time of a run.

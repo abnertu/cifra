@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use operculum_crypto::SecretBytes;
+use cifra_crypto::SecretBytes;
 use zeroize::Zeroizing;
 
 use crate::cursor::Cursor;

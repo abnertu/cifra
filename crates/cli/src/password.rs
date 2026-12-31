@@ -2,8 +2,8 @@
 
 use std::io::{self, Write};
 
-use operculum_crypto::{Fault, Guarded};
-use operculum_store::limits;
+use cifra_crypto::{Fault, Guarded};
+use cifra_store::limits;
 use rustix::io::{Errno, read};
 use rustix::stdio::stdin;
 use rustix::termios::{LocalModes, OptionalActions, Termios, isatty, tcgetattr, tcsetattr};

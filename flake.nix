@@ -74,24 +74,24 @@
     in
     {
       packages = forAllSystems (pkgs: rec {
-        operculum = pkgs.rustPlatform.buildRustPackage {
-          pname = "operculum";
+        cifra = pkgs.rustPlatform.buildRustPackage {
+          pname = "cifra";
           inherit version;
           src = rustSource;
           cargoLock.lockFile = ./Cargo.lock;
           buildInputs = [ pkgs.libsodium ];
-          meta.mainProgram = "operculumd";
+          meta.mainProgram = "cifrad";
         };
-        default = operculum;
+        default = cifra;
       });
 
       checks = forAllSystems (
         pkgs:
         let
-          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) operculum;
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) cifra;
           sourceCheck =
             name: hint: script:
-            pkgs.runCommand "operculum-${name}"
+            pkgs.runCommand "cifra-${name}"
               {
                 nativeBuildInputs = sourceTools pkgs;
                 failureHook = "echo ${pkgs.lib.escapeShellArg hint} >&2";
@@ -104,10 +104,10 @@
           # Run one file of the interop tests against the daemon on a private bus.
           interop =
             name:
-            pkgs.runCommand "operculum-${name}"
+            pkgs.runCommand "cifra-${name}"
               {
                 nativeBuildInputs = interopTools pkgs;
-                TEST_DAEMON = "${operculum}/bin/operculumd --ephemeral";
+                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
               }
               ''
                 python -B ${./tests/interop}/test_${builtins.replaceStrings [ "-" ] [ "_" ] name}.py --verbose
@@ -116,10 +116,10 @@
         in
         {
           # The build runs the unit tests.
-          package = operculum;
+          package = cifra;
 
-          clippy = operculum.overrideAttrs (old: {
-            pname = "operculum-clippy";
+          clippy = cifra.overrideAttrs (old: {
+            pname = "cifra-clippy";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.clippy ];
             buildPhase = ''
               runHook preBuild
@@ -132,8 +132,8 @@
 
           # Each fuzz target for a short time, all at once. A runner of GitHub has four cores for the
           # four targets. The gates of ADR 0008 ask for a long run.
-          fuzz-smoke = operculum.overrideAttrs (old: {
-            pname = "operculum-fuzz-smoke";
+          fuzz-smoke = cifra.overrideAttrs (old: {
+            pname = "cifra-fuzz-smoke";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-fuzz ];
             # The instrumentation is an unstable option of the stable compiler.
             RUSTC_BOOTSTRAP = 1;
@@ -166,22 +166,22 @@
           });
 
           # No compiler sees a buffer that is too short for a call of libsodium.
-          crypto-memcheck = operculum.overrideAttrs (old: {
-            pname = "operculum-crypto-memcheck";
+          crypto-memcheck = cifra.overrideAttrs (old: {
+            pname = "cifra-crypto-memcheck";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.valgrind ];
             # The runner of Cargo starts each test program under valgrind.
             CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER = "valgrind --error-exitcode=9 --leak-check=no";
             CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER = "valgrind --error-exitcode=9 --leak-check=no";
             buildPhase = ''
-              timeout 300 cargo test --offline -p operculum-crypto
+              timeout 300 cargo test --offline -p cifra-crypto
             '';
             doCheck = false;
             installPhase = ''touch "$out"'';
           });
 
           # The licenses, the sources and the duplicates of the dependencies.
-          dependencies = operculum.overrideAttrs (old: {
-            pname = "operculum-dependencies";
+          dependencies = cifra.overrideAttrs (old: {
+            pname = "cifra-dependencies";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-deny ];
             buildPhase = ''
               cp ${./deny.toml} deny.toml
@@ -197,13 +197,13 @@
           first-call = interop "first-call";
 
           # The second reader of the store format, against the example files and against the files
-          # that `operculum` writes. The example program is no part of the package.
-          store-format = operculum.overrideAttrs (old: {
-            pname = "operculum-store-format";
+          # that `cifra` writes. The example program is no part of the package.
+          store-format = cifra.overrideAttrs (old: {
+            pname = "cifra-store-format";
             nativeBuildInputs = old.nativeBuildInputs ++ interopTools pkgs;
-            TEST_OPERCULUM = "${operculum}/bin/operculum";
+            TEST_CIFRA = "${cifra}/bin/cifra";
             buildPhase = ''
-              cargo build --offline --release -p operculum-store --example synthetic
+              cargo build --offline --release -p cifra-store --example synthetic
               TEST_SYNTHETIC=$PWD/target/release/examples/synthetic \
                 python -B ${self}/tests/interop/test_store.py --verbose
             '';
@@ -213,10 +213,10 @@
 
           # The committed references are those of the daemon.
           docs-reference =
-            pkgs.runCommand "operculum-docs-reference"
+            pkgs.runCommand "cifra-docs-reference"
               {
                 nativeBuildInputs = interopTools pkgs;
-                TEST_DAEMON = "${operculum}/bin/operculumd --ephemeral";
+                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
               }
               ''
                 python -B ${self}/scripts/reference.py --check
@@ -225,10 +225,10 @@
 
           # Each command in docs/learn/ gives the output that its chapter shows.
           lab =
-            pkgs.runCommand "operculum-lab"
+            pkgs.runCommand "cifra-lab"
               {
                 nativeBuildInputs = interopTools pkgs;
-                TEST_DAEMON = "${operculum}/bin/operculumd --ephemeral";
+                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
               }
               ''
                 python -B ${self}/scripts/lab.py --check
@@ -236,7 +236,7 @@
               '';
 
           python-types =
-            pkgs.runCommand "operculum-python-types"
+            pkgs.runCommand "cifra-python-types"
               {
                 nativeBuildInputs = [ pkgs.pyright ];
               }
@@ -274,7 +274,7 @@
       formatter = forAllSystems (
         pkgs:
         pkgs.writeShellApplication {
-          name = "operculum-format";
+          name = "cifra-format";
           runtimeInputs = sourceTools pkgs;
           text = "just fmt";
         }

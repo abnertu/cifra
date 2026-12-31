@@ -56,7 +56,7 @@ The `id` in the name means a mix of two forms. One reads the memory in an order 
 
 The RFC recommends 2 GiB with 1 pass, or 64 MiB with 3 passes where memory is short. Both have 4 lanes. libsodium offers only 1 lane.
 
-Operculum uses 256 MiB and 3 passes by default, which is the preset `MODERATE` of libsodium. The best of five runs on a Ryzen 7 7700 took these times:
+Cifra uses 256 MiB and 3 passes by default, which is the preset `MODERATE` of libsodium. The best of five runs on a Ryzen 7 7700 took these times:
 
 | Memory | Passes | Time |
 | --- | --- | --- |
@@ -92,24 +92,24 @@ The [threat model](../threat-model.md) has the full list.
 
 Open a new lab with `just lab`. The store of these exercises is in the temporary home of the lab.
 
-The commands write the password into the command line, which a real password must never be in. Without the pipe, `operculum` asks for it.
+The commands write the password into the command line, which a real password must never be in. Without the pipe, `cifra` asks for it.
 
 ### 1. What does a new store consist of?
 
 Which of the files can another user of the computer read?
 
 ```bash
-printf 'synthetic\n' | operculum init
-stat --format='%a %n' "$XDG_DATA_HOME/operculum" "$XDG_DATA_HOME"/operculum/*
+printf 'synthetic\n' | cifra init
+stat --format='%a %n' "$XDG_DATA_HOME/cifra" "$XDG_DATA_HOME"/cifra/*
 ```
 
 ```text
-created .../operculum: keys (1 slot, Argon2id 256 MiB, 3 passes), login.collection
-700 .../operculum
-600 .../operculum/keys
-600 .../operculum/keys.copy
-600 .../operculum/lock
-600 .../operculum/login.collection
+created .../cifra: keys (1 slot, Argon2id 256 MiB, 3 passes), login.collection
+700 .../cifra
+600 .../cifra/keys
+600 .../cifra/keys.copy
+600 .../cifra/lock
+600 .../cifra/login.collection
 ```
 
 ### 2. What does a guess cost?
@@ -131,7 +131,7 @@ python docs/learn/examples/guess.py
 [`show_keys.py`](examples/show_keys.py) prints the file without a password. What must the thief still do to get the master key?
 
 ```bash
-python docs/learn/examples/show_keys.py "$XDG_DATA_HOME/operculum/keys"
+python docs/learn/examples/show_keys.py "$XDG_DATA_HOME/cifra/keys"
 ```
 
 ```text
@@ -149,16 +149,16 @@ MAC: ...
 The last command compares each file with its checksum from before the change. Why did `login.collection` stay the same?
 
 ```bash
-sha256sum "$XDG_DATA_HOME"/operculum/{keys,keys.copy,login.collection} > "$HOME/before"
-printf 'synthetic\nsynthetic-new\n' | operculum change-password
+sha256sum "$XDG_DATA_HOME"/cifra/{keys,keys.copy,login.collection} > "$HOME/before"
+printf 'synthetic\nsynthetic-new\n' | cifra change-password
 sha256sum --check "$HOME/before"
 ```
 
 ```text
 changed the password: keys (generation 2, 1 slot)
-.../operculum/keys: FAILED
-.../operculum/keys.copy: FAILED
-.../operculum/login.collection: OK
+.../cifra/keys: FAILED
+.../cifra/keys.copy: FAILED
+.../cifra/login.collection: OK
 sha256sum: WARNING: 2 computed checksums did NOT match
 ```
 
@@ -167,12 +167,12 @@ sha256sum: WARNING: 2 computed checksums did NOT match
 The message names two reasons. Why does the program not say which one it is?
 
 ```bash
-printf 'synthetic\n' | operculum verify
+printf 'synthetic\n' | cifra verify
 echo "exit status $?"
 ```
 
 ```text
-operculum: keys: refused (password): the password is wrong, or the file was changed
+cifra: keys: refused (password): the password is wrong, or the file was changed
 exit status 5
 ```
 
@@ -181,8 +181,8 @@ exit status 5
 [`set_cost.py`](examples/set_cost.py) writes 8 MiB into the slot of both key files, and corrects each checksum. The password below is the right one. Why does the reader refuse the file before it tries the password?
 
 ```bash
-python docs/learn/examples/set_cost.py 8 "$XDG_DATA_HOME"/operculum/keys{,.copy}
-printf 'synthetic-new\n' | operculum verify
+python docs/learn/examples/set_cost.py 8 "$XDG_DATA_HOME"/cifra/keys{,.copy}
+printf 'synthetic-new\n' | cifra verify
 echo "exit status $?"
 ```
 

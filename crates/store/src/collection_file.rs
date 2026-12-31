@@ -1,6 +1,6 @@
 //! The collection file: the open fields of a collection, and its items with two sealed parts.
 
-use operculum_crypto::{MacKey, MasterKey, SealKey, Sealed, SecretBytes, index_hash, random};
+use cifra_crypto::{MacKey, MasterKey, SealKey, Sealed, SecretBytes, index_hash, random};
 
 use crate::cursor::Cursor;
 use crate::envelope::{self, VERSION};
@@ -8,7 +8,7 @@ use crate::parts::{self, Meta, Secret};
 use crate::{Failure, Reason, limits};
 
 /// The first bytes of a collection file.
-pub const MAGIC: [u8; 8] = *b"\x89OPC\r\n\x1a\n";
+pub const MAGIC: [u8; 8] = *b"\x89CFC\r\n\x1a\n";
 const STORE_ID: usize = 16;
 const TAG: usize = 16;
 const BLOCK: usize = 64;

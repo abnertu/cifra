@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use operculum_crypto::{Fault, Guarded, checksum};
+use cifra_crypto::{Fault, Guarded, checksum};
 
 fn directory() -> PathBuf {
     PathBuf::from(concat!(

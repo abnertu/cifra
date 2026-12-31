@@ -24,7 +24,7 @@ The section [Sources](#sources) names the document behind each primitive and num
 - Each integer in a file is unsigned and little-endian. Its size is in bytes.
 - `||` joins bytes.
 - A name with a dot, such as `keys.copy`, is a file name.
-- A byte or a string of bytes such as `89 4F` is hexadecimal. A number such as 64 is decimal. `10..1f` means the bytes 0x10 to 0x1f in order.
+- A byte or a string of bytes such as `89 43` is hexadecimal. A number such as 64 is decimal. `10..1f` means the bytes 0x10 to 0x1f in order.
 - **Text** is valid UTF-8 without the byte 0, so that each stored string is a valid D-Bus string. Text can be empty.
 - **Ascending as byte strings** means the order of the first byte that differs, as an unsigned number. A string comes after each shorter string that it starts with.
 
@@ -58,9 +58,9 @@ The first rule needs a check of its own, because `sodium_unpad` accepts another 
 
 ```text
 password -- PWHASH(salt, passes and MiB of the slot) --> KEK -- opens the slot --> MK
-MK -- KDF("opkeymac", 0)       --> the MAC key of the key file
-MK -- KDF("opcolmac", file ID) --> the MAC key of one collection file
-MK -- KDF("opcolrec", file ID) --> the part key of one collection file
+MK -- KDF("cfkeymac", 0)       --> the MAC key of the key file
+MK -- KDF("cfcolmac", file ID) --> the MAC key of one collection file
+MK -- KDF("cfcolrec", file ID) --> the part key of one collection file
 ```
 
 A password change makes a new slot. The MK and each collection file stay.
@@ -73,13 +73,13 @@ The files `keys` and `keys.copy` have this layout. The size is `99 + 96 × n` by
 
 | Offset | Size | Field | Rule |
 | --- | --- | --- | --- |
-| 0 | 8 | Magic | `89 4F 50 4B 0D 0A 1A 0A` |
+| 0 | 8 | Magic | `89 43 46 4B 0D 0A 1A 0A` |
 | 8 | 2 | Version | 1 |
 | 10 | 16 | Store ID | Random, made once for a store |
 | 26 | 8 | Generation | 1 to 2^64 - 2. Each change adds 1. |
 | 34 | 1 | Slot count `n` | 1 to 8 |
 | 35 | 96 × n | Slots | Their order has no meaning |
-| 35 + 96n | 32 | MAC | `MAC(KDF(MK, "opkeymac", 0), each byte before this field)` |
+| 35 + 96n | 32 | MAC | `MAC(KDF(MK, "cfkeymac", 0), each byte before this field)` |
 | 67 + 96n | 32 | Checksum | `H(each byte before this field)`, so it covers the MAC |
 
 One slot:
@@ -125,7 +125,7 @@ The size is 64 MiB (67,108,864 bytes) or less.
 
 | Size | Field | Rule |
 | --- | --- | --- |
-| 8 | Magic | `89 4F 50 43 0D 0A 1A 0A` |
+| 8 | Magic | `89 43 46 43 0D 0A 1A 0A` |
 | 2 | Version | 1 |
 | 16 | Store ID | That of the key file |
 | 8 | File ID | Random, made once for the file |
@@ -140,7 +140,7 @@ The size is 64 MiB (67,108,864 bytes) or less.
 | … | Label | [Text](#notation) |
 | 4 | Item count | 0 to 65,536 |
 | … | Items | Ascending by ID, each ID one time |
-| 32 | MAC | `MAC(KDF(MK, "opcolmac", file ID), each byte before this field)` |
+| 32 | MAC | `MAC(KDF(MK, "cfcolmac", file ID), each byte before this field)` |
 | 32 | Checksum | `H(each byte before this field)` |
 
 The items end where the MAC starts, and no byte is between them.
@@ -334,22 +334,22 @@ The file `keys` has these values and 195 bytes:
 - Store ID `a0..af`, generation 3, and the MK `40..5f`.
 - One slot: 3 passes, 64 MiB, salt `10..1f`, nonce `20..37`.
 
-SHA-256: `9129a76285933bb5fedbd344930657f221d473f6e1ac7d5a94d6ed25f6e41435`
+SHA-256: `f7f09e71f035bea359f78b4d438ca1d06b4e088c73845ee15493bc14d1dac681`
 
 ```text
-0000  89 4f 50 4b 0d 0a 1a 0a 01 00 a0 a1 a2 a3 a4 a5
+0000  89 43 46 4b 0d 0a 1a 0a 01 00 a0 a1 a2 a3 a4 a5
 0010  a6 a7 a8 a9 aa ab ac ad ae af 03 00 00 00 00 00
 0020  00 00 01 03 00 00 00 40 00 00 00 10 11 12 13 14
 0030  15 16 17 18 19 1a 1b 1c 1d 1e 1f 20 21 22 23 24
 0040  25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 32 33 34
 0050  35 36 37 4a ef 65 76 bc 77 66 46 fe da 6f 80 d2
 0060  35 92 df 8c 75 b9 1c e1 be 1f d8 3c c8 70 e6 19
-0070  40 d4 2c 53 a7 f3 1c 64 6c b6 f2 f2 8d 02 12 d7
-0080  15 13 e2 ce 99 48 cb 56 ae c3 b5 d0 c6 59 be e6
-0090  d4 32 21 81 9b d9 62 fa 39 e1 4a f9 ab 93 75 9d
-00a0  15 9e 0a c2 fe a4 c7 12 a7 47 32 76 e3 4c 58 ec
-00b0  b7 eb bb 0a c9 5d 89 ad 66 c1 05 0f 40 9a cb 53
-00c0  a8 97 ec
+0070  40 d4 2c 70 c5 67 e6 93 16 d5 f1 03 e2 9a 03 ed
+0080  99 fd 9a 4a 21 c0 97 7c 62 db 29 aa ff 83 af 18
+0090  8b 96 01 83 e5 81 2c 60 5b 98 35 5f ec 18 d3 38
+00a0  06 54 1c 5c f0 9c 2e c9 ae ed 6f c5 57 d0 3b 68
+00b0  52 23 6b 43 37 67 32 66 35 ea 8b 7c d2 a6 68 3e
+00c0  76 1f dd
 ```
 
 ### Example collection file
@@ -365,14 +365,14 @@ It has three items:
 
 | ID | Created | Modified | Label | Attributes | Content type | Value |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 1767225600 | 1767225601 | `synthetic one` | `application`=`operculum`, `number`=`one` | `text/plain` | `synthetic-secret-1` |
+| 1 | 1767225600 | 1767225601 | `synthetic one` | `application`=`cifra`, `number`=`one` | `text/plain` | `synthetic-secret-1` |
 | 2 | 1767225602 | 1767225603 | `synthetisch zwei ü`, where `ü` is `c3 bc` | None | Empty | Empty |
-| 5 | 1767225604 | 1767225605 | Empty | `application`=`operculum`, `xdg:schema`=`org.example.Synthetic` | `application/octet-stream` | The 100 bytes `00..63` |
+| 5 | 1767225604 | 1767225605 | Empty | `application`=`cifra`, `xdg:schema`=`org.example.Synthetic` | `application/octet-stream` | The 100 bytes `00..63` |
 
 - The meta nonce of the first item is 24 bytes `70`, and its secret nonce is 24 bytes `71`. The second item has `72` and `73`, and the third one `74` and `75`.
-- The hash of `application`=`operculum` is `06a0ebdbca2b3300971005bae52a9fbccae2363d13c0a1e6f6d328a78513ba4b`.
+- The hash of `application`=`cifra` is `7a0f9a7f0aa3d7a43db3f966a19ffa154d061b7fadfe41c0a988bb7335f2a9bd`.
 
-SHA-256: `bcbaadbbe2a60c00c71d6ec4a58adffd162b0440c2a991f2b1dd72b81e88ff1f`
+SHA-256: `4c5e8dc4152ab57f5e6309be302e5361aade14bcd7d69922acce93b1bc4faebe`
 
 ### Example with two slots
 
@@ -381,7 +381,7 @@ The file `two-slots/keys` belongs to the same store. It has generation 4, the sa
 - Slot 1: password `synthetic-old`, 3 passes, 64 MiB, salt `10..1f`, nonce `20..37`.
 - Slot 2: password `synthetic`, 4 passes, 65 MiB, salt `c0..cf`, nonce `d0..e7`.
 
-SHA-256: `1eed6c8872ddb51e5b69bb61b4f12c7c1d07b0bc89fec8b418a9fd67ce80e48f`
+SHA-256: `f3dc23a5a391b69e11a89b471b5e920a1d77f2377e0357c550245ed21e11b371`
 
 ### Example with bad passwords
 
@@ -393,7 +393,7 @@ The file `bad-passwords/keys` belongs to the same store. It has generation 3, th
 
 A reader refuses the first two with `password`, although a slot would open.
 
-SHA-256: `6a23fb5c3b8bb1192b2a82ccaf13e0f0904cfb127eaec763f4c307fdae13a5f7`
+SHA-256: `b419de9de08a37d6fc9349525e994b463f1311872290c4847277269dadaa3f28`
 
 ### Refused files
 

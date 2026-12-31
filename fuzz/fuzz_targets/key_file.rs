@@ -6,8 +6,8 @@
 
 mod forms;
 
+use cifra_store::KeyFile;
 use libfuzzer_sys::fuzz_target;
-use operculum_store::KeyFile;
 
 const EXAMPLE: &[u8] = include_bytes!("../../tests/vectors/v1/keys");
 

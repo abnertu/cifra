@@ -1,5 +1,5 @@
 [package]
-name = "operculumd"
+name = "cifrad"
 description = "The daemon that provides org.freedesktop.secrets"
 version.workspace = true
 edition.workspace = true
@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 clap.workspace = true
-operculum-service.workspace = true
+cifra-service.workspace = true
 rustix.workspace = true
 tokio.workspace = true
 zbus.workspace = true

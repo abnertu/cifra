@@ -2,7 +2,7 @@
 
 use std::{fmt, io};
 
-use operculum_crypto::Fault;
+use cifra_crypto::Fault;
 
 use crate::{Failure, Reason};
 
@@ -83,7 +83,7 @@ impl fmt::Display for Error {
             Self::KeysUnreadable => formatter.write_str(
                 "keys: refused (unreadable). Nothing was written, because the error can pass and \
                  keys.copy can be older. To use keys.copy, move keys away and run \
-                 `operculum verify --repair`",
+                 `cifra verify --repair`",
             ),
             Self::Invalid(rule) => formatter.write_str(rule),
             Self::Fault(fault) => fault.fmt(formatter),
@@ -94,7 +94,7 @@ impl fmt::Display for Error {
                 "the data directory must belong to you and have mode 0700, without a link",
             ),
             Self::NotEmpty => formatter.write_str(
-                "the data directory holds files. If an `operculum init` stopped there and `keys` \
+                "the data directory holds files. If an `cifra init` stopped there and `keys` \
                  does not exist, remove the directory and try again",
             ),
             Self::NotDurable(error) => write!(
@@ -105,7 +105,7 @@ impl fmt::Display for Error {
             Self::CopyStale(error) => write!(
                 formatter,
                 "copy stale: `keys` is new and in use, but `keys.copy` is old or missing, or a \
-                 power loss can make it so. An old one opens with a removed password. Run `operculum verify --repair`: {error}"
+                 power loss can make it so. An old one opens with a removed password. Run `cifra verify --repair`: {error}"
             ),
             Self::Io { step, error } => write!(formatter, "cannot {step}: {error}"),
         }

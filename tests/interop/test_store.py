@@ -1,9 +1,9 @@
-"""The second reader opens the example store, and the store that `operculum` writes.
+"""The second reader opens the example store, and the store that `cifra` writes.
 
 The expected hashes, the reasons and the list of the files come from docs/format.md,
 so a change of only the document or only the files fails here.
 
-`TEST_OPERCULUM` holds the path of `operculum`, and `TEST_SYNTHETIC` that of the
+`TEST_CIFRA` holds the path of `cifra`, and `TEST_SYNTHETIC` that of the
 example program that adds the synthetic items. Each command gets a data directory
 of its own, so no call reaches the store of a user.
 """
@@ -41,7 +41,7 @@ from store_reader import (
 
 VECTORS = store_vectors.VECTORS
 REFUSED = VECTORS / "refused"
-OPERCULUM = os.environ["TEST_OPERCULUM"]
+CIFRA = os.environ["TEST_CIFRA"]
 SYNTHETIC = os.environ["TEST_SYNTHETIC"]
 FORMAT = Path(__file__).resolve().parents[2] / "docs" / "format.md"
 PASSWORD = b"synthetic"
@@ -121,7 +121,7 @@ class ExampleTest(StoreTest):
     def test_the_items_have_each_field(self) -> None:
         items = self.read().collections["login"].items
         application = bytes.fromhex(
-            "06a0ebdbca2b3300971005bae52a9fbccae2363d13c0a1e6f6d328a78513ba4b"
+            "7a0f9a7f0aa3d7a43db3f966a19ffa154d061b7fadfe41c0a988bb7335f2a9bd"
         )
         for item, count in zip(items, (2, 0, 2), strict=True):
             self.assertEqual(len(item.hashes), count)
@@ -136,7 +136,7 @@ class ExampleTest(StoreTest):
                     modified=1767225601,
                     hashes=items[0].hashes,
                     label="synthetic one",
-                    attributes={"application": "operculum", "number": "one"},
+                    attributes={"application": "cifra", "number": "one"},
                     content_type="text/plain",
                     value=b"synthetic-secret-1",
                 ),
@@ -157,7 +157,7 @@ class ExampleTest(StoreTest):
                     hashes=items[2].hashes,
                     label="",
                     attributes={
-                        "application": "operculum",
+                        "application": "cifra",
                         "xdg:schema": "org.example.Synthetic",
                     },
                     content_type="application/octet-stream",
@@ -295,7 +295,7 @@ class VectorsTest(unittest.TestCase):
 
 
 class CommandTest(unittest.TestCase):
-    """A data directory without a store, and `operculum` with that directory."""
+    """A data directory without a store, and `cifra` with that directory."""
 
     # The lowest cost that the store accepts keeps the tests fast.
     LOW = ("--kdf-memory", "64")
@@ -304,7 +304,7 @@ class CommandTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
-        self.store = self.home / "operculum"
+        self.store = self.home / "cifra"
         self.environment = {"HOME": directory.name, "XDG_DATA_HOME": directory.name}
 
     def run_program(
@@ -337,7 +337,7 @@ class CommandTest(unittest.TestCase):
         status: int = 0,
         limit: Callable[[], None] | None = None,
     ) -> str:
-        return self.run_program(OPERCULUM, *options, text=text, status=status, limit=limit)
+        return self.run_program(CIFRA, *options, text=text, status=status, limit=limit)
 
     def make_store(self) -> None:
         """A store with one password and the synthetic items."""
@@ -368,7 +368,7 @@ def synthetic_items() -> list[tuple[str, dict[str, str], str, bytes]]:
     counted = [
         (
             f"item {number}",
-            {"application": "operculum", "number": str(number)},
+            {"application": "cifra", "number": str(number)},
             "text/plain",
             f"secret-{number}".encode(),
         )
@@ -517,7 +517,7 @@ class VerifyTest(CommandTest):
         self.assertIn("login.collection: refused (mac)\n", changed)
 
         for output in (whole, wrong, broken, locked, changed):
-            for value in ("item 1", "größe", "operculum\n", "number", "secret-", "text/plain"):
+            for value in ("item 1", "größe", "cifra\n", "number", "secret-", "text/plain"):
                 self.assertNotIn(value, output)
 
     def test_verify_opens_each_secret(self) -> None:
@@ -622,7 +622,7 @@ class FailedWriteTest(CommandTest):
         _, before = self.key_files()
         blocker = self.store / ".keys.copy.new"
         blocker.mkdir()
-        self.assertIn("operculum verify --repair", self.change_password(status=1))
+        self.assertIn("cifra verify --repair", self.change_password(status=1))
         self.assertEqual(self.key_files()[1], before)
         read_key_file(self.store / "keys", b"changed")
         with self.assertRaises(Refused):
@@ -636,10 +636,10 @@ class FailedWriteTest(CommandTest):
 
 class OutputTest(CommandTest):
     def run_without_output(self, *options: str, text: bytes, status: int = 0) -> str:
-        """Run `operculum` with a full standard output, and return its errors."""
+        """Run `cifra` with a full standard output, and return its errors."""
         with Path("/dev/full").open("wb") as full:
             result = subprocess.run(
-                [OPERCULUM, *options],
+                [CIFRA, *options],
                 input=text,
                 env=self.environment,
                 stdout=full,
@@ -807,7 +807,7 @@ class InputTest(CommandTest):
         self.addCleanup(os.close, terminal)
         self.addCleanup(os.close, child)
         process = subprocess.Popen(
-            [OPERCULUM, "init", *self.LOW],
+            [CIFRA, "init", *self.LOW],
             env=self.environment,
             stdin=child,
             stdout=child,
@@ -851,7 +851,7 @@ class ProcessTest(CommandTest):
     def test_a_waiting_process_leaves_no_core(self) -> None:
         self.run_store("init", *self.LOW, text=b"synthetic\n")
         process = subprocess.Popen(
-            [OPERCULUM, "verify"],
+            [CIFRA, "verify"],
             env=self.environment,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

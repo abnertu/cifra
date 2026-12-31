@@ -1,6 +1,6 @@
 //! The limits of the store format. The reader and the writer share them.
 //!
-//! The limits of the cost of a password hash are in [`operculum_crypto::Cost`].
+//! The limits of the cost of a password hash are in [`cifra_crypto::Cost`].
 
 /// The longest password in bytes.
 pub const PASSWORD: usize = 1024;

@@ -1,4 +1,4 @@
-//! `operculum` makes a store, checks it and changes its password.
+//! `cifra` makes a store, checks it and changes its password.
 
 #![forbid(unsafe_code)]
 
@@ -11,9 +11,9 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, panic};
 
+use cifra_crypto::{Cost, memory_locked};
+use cifra_store::{Error, FileState, Reason, Report, Store, Unlocked};
 use clap::{Args, Parser, Subcommand};
-use operculum_crypto::{Cost, memory_locked};
-use operculum_store::{Error, FileState, Reason, Report, Store, Unlocked};
 use rustix::io::Errno;
 use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior, setrlimit};
 
@@ -23,7 +23,7 @@ use crate::password::Passwords;
 ///
 /// Use synthetic secrets only. No part of the code has an independent audit.
 ///
-/// The store is the directory `operculum` in `$XDG_DATA_HOME`, or in `~/.local/share` without
+/// The store is the directory `cifra` in `$XDG_DATA_HOME`, or in `~/.local/share` without
 /// that variable. Each password is one line of standard input. A terminal does not show it.
 ///
 /// Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 5 for a wrong password,
@@ -153,7 +153,7 @@ fn main() -> ExitCode {
         ));
     }));
 
-    let result = operculum_crypto::init()
+    let result = cifra_crypto::init()
         .map_err(Failure::from)
         .and_then(|()| run(Options::parse().command));
     if !memory_locked() {
@@ -181,7 +181,7 @@ fn keep_out_of_core_dumps() -> Result<(), Errno> {
 /// Print a line that holds no value of the store.
 fn complain(line: &str) {
     // `eprintln` would panic when nobody reads the errors.
-    let _ = writeln!(io::stderr(), "operculum: {line}");
+    let _ = writeln!(io::stderr(), "cifra: {line}");
 }
 
 /// Print what the command changed. The exit status stays 0 when nobody can read it, because a
@@ -329,6 +329,6 @@ fn data_directory() -> Result<PathBuf, Failure> {
 
     absolute("XDG_DATA_HOME")
         .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
-        .map(|data| data.join("operculum"))
+        .map(|data| data.join("cifra"))
         .ok_or_else(|| Failure::Other("neither XDG_DATA_HOME nor HOME is set".to_owned()))
 }

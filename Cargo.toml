@@ -8,14 +8,14 @@ default-members = ["crates/*"]
 version = "0.0.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/abnertu/operculum"
+repository = "https://github.com/abnertu/cifra"
 publish = false
 
 [workspace.dependencies]
-operculum-crypto = { path = "crates/crypto" }
-operculum-service = { path = "crates/service" }
-operculum-store = { path = "crates/store" }
-operculum-transport = { path = "crates/transport" }
+cifra-crypto = { path = "crates/crypto" }
+cifra-service = { path = "crates/service" }
+cifra-store = { path = "crates/store" }
+cifra-transport = { path = "crates/transport" }
 
 aes = { version = "0.9.4", features = ["zeroize"] }
 async-trait = "0.1.95"

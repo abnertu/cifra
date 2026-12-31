@@ -108,6 +108,83 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cifra-cli"
+version = "0.0.0"
+dependencies = [
+ "cifra-crypto",
+ "cifra-store",
+ "clap",
+ "rustix",
+]
+
+[[package]]
+name = "cifra-crypto"
+version = "0.0.0"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
+name = "cifra-fuzz"
+version = "0.0.0"
+dependencies = [
+ "cifra-crypto",
+ "cifra-service",
+ "cifra-store",
+ "cifra-transport",
+ "libfuzzer-sys",
+ "zbus",
+]
+
+[[package]]
+name = "cifra-service"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "cifra-crypto",
+ "cifra-transport",
+ "futures-util",
+ "serde",
+ "tokio",
+ "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "cifra-store"
+version = "0.0.0"
+dependencies = [
+ "cifra-crypto",
+ "rustix",
+ "zeroize",
+]
+
+[[package]]
+name = "cifra-transport"
+version = "0.0.0"
+dependencies = [
+ "aes",
+ "cbc",
+ "cifra-crypto",
+ "crypto-bigint",
+ "getrandom",
+ "hkdf",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
+name = "cifrad"
+version = "0.0.0"
+dependencies = [
+ "cifra-service",
+ "clap",
+ "rustix",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "cipher"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -430,83 +507,6 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
-
-[[package]]
-name = "operculum-cli"
-version = "0.0.0"
-dependencies = [
- "clap",
- "operculum-crypto",
- "operculum-store",
- "rustix",
-]
-
-[[package]]
-name = "operculum-crypto"
-version = "0.0.0"
-dependencies = [
- "zeroize",
-]
-
-[[package]]
-name = "operculum-fuzz"
-version = "0.0.0"
-dependencies = [
- "libfuzzer-sys",
- "operculum-crypto",
- "operculum-service",
- "operculum-store",
- "operculum-transport",
- "zbus",
-]
-
-[[package]]
-name = "operculum-service"
-version = "0.0.0"
-dependencies = [
- "async-trait",
- "futures-util",
- "operculum-crypto",
- "operculum-transport",
- "serde",
- "tokio",
- "zbus",
- "zeroize",
-]
-
-[[package]]
-name = "operculum-store"
-version = "0.0.0"
-dependencies = [
- "operculum-crypto",
- "rustix",
- "zeroize",
-]
-
-[[package]]
-name = "operculum-transport"
-version = "0.0.0"
-dependencies = [
- "aes",
- "cbc",
- "crypto-bigint",
- "getrandom",
- "hkdf",
- "operculum-crypto",
- "sha2",
- "zeroize",
-]
-
-[[package]]
-name = "operculumd"
-version = "0.0.0"
-dependencies = [
- "clap",
- "operculum-service",
- "rustix",
- "tokio",
- "zbus",
-]
 
 [[package]]
 name = "ordered-stream"

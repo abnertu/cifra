@@ -15,7 +15,7 @@ Two kinds of names exist:
 - The bus gives each connection a **unique name**, such as `:1.4`. It never gives the same one to a second connection.
 - A program can request a **well-known name**, such as `org.freedesktop.secrets`. One connection owns it at a time.
 
-A client needs only the well-known name. So gnome-keyring, oo7 and Operculum can replace each other, but two of them cannot serve one bus.
+A client needs only the well-known name. So gnome-keyring, oo7 and Cifra can replace each other, but two of them cannot serve one bus.
 
 ## Messages
 
@@ -79,7 +79,7 @@ The daemon knows a client by the unique name in its message. The bus writes that
 
 A library can register one D-Bus object for each item. `busctl tree` then lists each item. But the list of objects is a second record of the keyring, and the two records can differ.
 
-Operculum registers one object for each interface. That object answers for each path below it, and asks the keyring whether the item exists. [ADR 0009](../adr/0009-objects-from-the-keyring.md) gives the reasons.
+Cifra registers one object for each interface. That object answers for each path below it, and asks the keyring whether the item exists. [ADR 0009](../adr/0009-objects-from-the-keyring.md) gives the reasons.
 
 The price is that `busctl tree` shows only the parents. The properties `Collections` and `Items` list the objects, and exercise 2 reads them.
 
@@ -105,7 +105,7 @@ busctl --user list | grep "^$name"
 ```
 
 ```text
-org.freedesktop.secrets ... operculumd ... :1...
+org.freedesktop.secrets ... cifrad ... :1...
 ```
 
 ### 2. Which objects exist?

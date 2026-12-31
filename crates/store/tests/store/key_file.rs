@@ -1,5 +1,5 @@
-use operculum_crypto::{Cost, Guarded, MasterKey};
-use operculum_store::{Failure, KeyFile, Reason};
+use cifra_crypto::{Cost, Guarded, MasterKey};
+use cifra_store::{Failure, KeyFile, Reason};
 
 use crate::vectors::{fix_checksum, password, read, refused};
 

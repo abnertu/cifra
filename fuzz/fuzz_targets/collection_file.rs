@@ -8,9 +8,9 @@ mod forms;
 
 use std::process;
 
+use cifra_crypto::{Fault, Guarded, MasterKey};
+use cifra_store::{CollectionFile, Failure, KeyFile};
 use libfuzzer_sys::fuzz_target;
-use operculum_crypto::{Fault, Guarded, MasterKey};
-use operculum_store::{CollectionFile, Failure, KeyFile};
 
 const KEYS: &[u8] = include_bytes!("../../tests/vectors/v1/keys");
 const EXAMPLE: &[u8] = include_bytes!("../../tests/vectors/v1/login.collection");

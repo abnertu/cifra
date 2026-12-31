@@ -12,7 +12,7 @@ mod session;
 use std::mem;
 use std::sync::Arc;
 
-use operculum_transport::Transport;
+use cifra_transport::Transport;
 use serde::{Deserialize, Serialize};
 use zbus::fdo::DBusProxy;
 use zbus::message::Header;

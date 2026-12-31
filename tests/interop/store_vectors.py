@@ -106,7 +106,7 @@ def key_file(slots: Sequence[bytes], generation: int = 3) -> bytes:
     body = KEYS_MAGIC + VERSION + STORE_ID + struct.pack("<QB", generation, len(slots))
     body += b"".join(slots)
 
-    return finish(body, mac(subkey(MASTER_KEY, b"opkeymac", 0), body))
+    return finish(body, mac(subkey(MASTER_KEY, b"cfkeymac", 0), body))
 
 
 def two_slots() -> bytes:
@@ -173,7 +173,7 @@ class Item:
         """The nonce, the length and the sealed bytes of a part."""
         associated = COLLECTION_MAGIC + VERSION + self.store_id
         associated += struct.pack("<QQB", FILE_ID, self.id, number)
-        key = subkey(MASTER_KEY, b"opcolrec", FILE_ID)
+        key = subkey(MASTER_KEY, b"cfcolrec", FILE_ID)
 
         return nonce + sized("<I", seal(key, nonce, associated, padded))
 
@@ -216,7 +216,7 @@ ITEM_1 = Item(
     created=1767225600,
     modified=1767225601,
     label=b"synthetic one",
-    attributes=((b"application", b"operculum"), (b"number", b"one")),
+    attributes=((b"application", b"cifra"), (b"number", b"one")),
     content_type=b"text/plain",
     value=b"synthetic-secret-1",
     meta_nonce=b"\x70" * 24,
@@ -238,7 +238,7 @@ ITEM_5 = Item(
     created=1767225604,
     modified=1767225605,
     label=b"",
-    attributes=((b"application", b"operculum"), (b"xdg:schema", b"org.example.Synthetic")),
+    attributes=((b"application", b"cifra"), (b"xdg:schema", b"org.example.Synthetic")),
     content_type=b"application/octet-stream",
     value=bytes(range(100)),
     meta_nonce=b"\x74" * 24,
@@ -262,7 +262,7 @@ def collection(
     body += struct.pack("<I", len(items) if count is None else count)
     body += b"".join(item.encode() for item in items)
 
-    return finish(body, stored_mac or mac(subkey(MASTER_KEY, b"opcolmac", FILE_ID), body))
+    return finish(body, stored_mac or mac(subkey(MASTER_KEY, b"cfcolmac", FILE_ID), body))
 
 
 def with_item_1(**changes: object) -> bytes:

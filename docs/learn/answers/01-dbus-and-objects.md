@@ -4,7 +4,7 @@ The questions are in [chapter 1](../01-dbus-and-objects.md#exercises).
 
 ## 1. Who owns the name?
 
-`operculumd` owns it. The column `CONNECTION` holds its unique name, such as `:1.1`. The bus sends each message for the well-known name to that connection.
+`cifrad` owns it. The column `CONNECTION` holds its unique name, such as `:1.1`. The bus sends each message for the well-known name to that connection.
 
 ## 2. Which objects exist?
 

@@ -12,7 +12,7 @@ A file on a disk stays there for years. A bad sector can change it, and so can a
 
 An **AEAD** cipher encrypts a text and also computes a **tag** of 16 bytes over the result. Only the key can make the right tag. The reader checks the tag first, and gives out no text when it is wrong.
 
-The name means "authenticated encryption with associated data". Operculum uses the AEAD XChaCha20-Poly1305 of libsodium. The project calls this step **sealing**.
+The name means "authenticated encryption with associated data". Cifra uses the AEAD XChaCha20-Poly1305 of libsodium. The project calls this step **sealing**.
 
 ### Associated data: a seal for one place
 
@@ -20,7 +20,7 @@ A tag shows that a sealed text is genuine. It does not show that the text is at 
 
 The **associated data** solves this. These bytes go into the tag, but not into the ciphertext. The reader must give the same bytes to open the text.
 
-Operculum puts the store, the file, the item and the kind of the part into them. A part at another place then does not open.
+Cifra puts the store, the file, the item and the kind of the part into them. A part at another place then does not open.
 
 ### Nonces: never the same one twice
 
@@ -28,7 +28,7 @@ The cipher makes a stream of bytes from the key and combines it with the text. T
 
 A **nonce** is a number that is used once with a key. It makes each stream different. It is not secret, and the file holds it beside the ciphertext.
 
-A program can count its nonces. But a counter goes back when a crash or a backup brings an older file. Operculum draws 24 random bytes for each seal. That is 192 bits, so a repeat by chance is not a practical risk.
+A program can count its nonces. But a counter goes back when a crash or a backup brings an older file. Cifra draws 24 random bytes for each seal. That is 192 bits, so a repeat by chance is not a practical risk.
 
 ## A hierarchy of keys
 
@@ -55,7 +55,7 @@ It is natural to think that a sealed text opens under one key only. For XChaCha2
 
 An attacker can do this with a slot of the key file and two guessed passwords. The slot opens for both, but the MAC of the file is wrong. A program that then says "the file was changed" tells the attacker that one of the two passwords is right. One forged file would test two passwords at a time.
 
-So `operculum` gives one answer for a wrong password and for a changed key file: `refused (password)`.
+So `cifra` gives one answer for a wrong password and for a changed key file: `refused (password)`.
 
 ## What the file still shows
 
@@ -89,12 +89,12 @@ Open a new lab with `just lab`. The exercises use a copy of the example store of
 [`change_byte.py`](examples/change_byte.py) changes one bit in a sealed secret. Does the check need the password?
 
 ```bash
-store="$XDG_DATA_HOME/operculum"
+store="$XDG_DATA_HOME/cifra"
 mkdir --parents --mode=700 "$store"
 install --mode=600 tests/vectors/v1/{keys,login.collection} "$store"
 install --mode=600 tests/vectors/v1/keys "$store/keys.copy"
 python docs/learn/examples/change_byte.py "$store/login.collection"
-operculum verify --no-password
+cifra verify --no-password
 ```
 
 ```text
@@ -110,9 +110,9 @@ login.collection: refused (checksum)
 
 ```bash
 python docs/learn/examples/fix_checksum.py "$store/login.collection"
-operculum verify --no-password
+cifra verify --no-password
 echo "--- with the password"
-printf 'synthetic\n' | operculum verify
+printf 'synthetic\n' | cifra verify
 ```
 
 ```text
@@ -159,12 +159,12 @@ no synthetic in the file
 [`guess_attribute.py`](examples/guess_attribute.py) hashes one guess and compares it with each hash. What does a guess cost, and what does a hit not give?
 
 ```bash
-python docs/learn/examples/guess_attribute.py application operculum "$store/login.collection"
+python docs/learn/examples/guess_attribute.py application cifra "$store/login.collection"
 ```
 
 ```text
-item 1 has application=operculum
-item 5 has application=operculum
+item 1 has application=cifra
+item 5 has application=cifra
 ```
 
 ### 5. Are two stores with one password alike?
@@ -173,15 +173,15 @@ The command makes two stores with the same password and compares the key files. 
 
 ```bash
 for name in one two; do
-  printf 'synthetic\n' | XDG_DATA_HOME="$HOME/$name" operculum init
+  printf 'synthetic\n' | XDG_DATA_HOME="$HOME/$name" cifra init
 done
-cmp "$HOME"/{one,two}/operculum/keys
+cmp "$HOME"/{one,two}/cifra/keys
 ```
 
 ```text
-created .../one/operculum: keys (1 slot, Argon2id 256 MiB, 3 passes), login.collection
-created .../two/operculum: keys (1 slot, Argon2id 256 MiB, 3 passes), login.collection
-.../one/operculum/keys .../two/operculum/keys differ: byte ..., line ...
+created .../one/cifra: keys (1 slot, Argon2id 256 MiB, 3 passes), login.collection
+created .../two/cifra: keys (1 slot, Argon2id 256 MiB, 3 passes), login.collection
+.../one/cifra/keys .../two/cifra/keys differ: byte ..., line ...
 ```
 
 ### 6. Why do two secrets have one size?

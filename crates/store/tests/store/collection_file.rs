@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
-use operculum_crypto::{Cost, MasterKey, SecretBytes};
-use operculum_store::fuzzing::{decode_meta, decode_secret};
-use operculum_store::{Collection, CollectionFile, Failure, KeyFile, Meta, Reason, Secret};
+use cifra_crypto::{Cost, MasterKey, SecretBytes};
+use cifra_store::fuzzing::{decode_meta, decode_secret};
+use cifra_store::{Collection, CollectionFile, Failure, KeyFile, Meta, Reason, Secret};
 
 use crate::vectors::{fix_checksum, password, read, refused};
 
@@ -95,7 +95,7 @@ fn example_store_gives_each_item_for_each_password() {
             content(&login, 1),
             (
                 "synthetic one".to_owned(),
-                vec![pair("application", "operculum"), pair("number", "one")],
+                vec![pair("application", "cifra"), pair("number", "one")],
                 "text/plain".to_owned(),
                 b"synthetic-secret-1".to_vec(),
             )
@@ -114,7 +114,7 @@ fn example_store_gives_each_item_for_each_password() {
             (
                 String::new(),
                 vec![
-                    pair("application", "operculum"),
+                    pair("application", "cifra"),
                     pair("xdg:schema", "org.example.Synthetic"),
                 ],
                 "application/octet-stream".to_owned(),
@@ -153,11 +153,7 @@ fn refused_files_of_the_collections() {
 #[test]
 fn one_changed_byte_never_opens_the_collection() {
     let (keys, master, mut login) = new_collection();
-    let meta = Meta::new(
-        "synthetic",
-        [("number", "one"), ("application", "operculum")],
-    )
-    .unwrap();
+    let meta = Meta::new("synthetic", [("number", "one"), ("application", "cifra")]).unwrap();
     login
         .insert(&meta, &secret("text/plain", b"one").unwrap(), TIME)
         .unwrap();

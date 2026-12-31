@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use operculum_crypto::Fault;
+use cifra_crypto::Fault;
 
 /// Why a reader refuses a file. The names are part of the format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

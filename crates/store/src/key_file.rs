@@ -1,13 +1,13 @@
 //! The key file: the master key, sealed one time for each password.
 
-use operculum_crypto::{Cost, Fault, Guarded, Kek, MasterKey, random};
+use cifra_crypto::{Cost, Fault, Guarded, Kek, MasterKey, random};
 
 use crate::cursor::Cursor;
 use crate::envelope::{self, VERSION};
 use crate::{Failure, Reason, limits};
 
 /// The first bytes of a key file.
-pub const MAGIC: [u8; 8] = *b"\x89OPK\r\n\x1a\n";
+pub const MAGIC: [u8; 8] = *b"\x89CFK\r\n\x1a\n";
 const STORE_ID: usize = 16;
 const SALT: usize = 16;
 

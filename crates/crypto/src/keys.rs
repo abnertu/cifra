@@ -89,7 +89,7 @@ impl MasterKey {
     ///
     /// `Fault::Resources` when the system does not give the memory.
     pub fn key_file_mac(&self) -> Result<MacKey, Fault> {
-        self.subkey(*b"opkeymac", 0).map(MacKey)
+        self.subkey(*b"cfkeymac", 0).map(MacKey)
     }
 
     /// The key that authenticates one collection file.
@@ -98,7 +98,7 @@ impl MasterKey {
     ///
     /// `Fault::Resources` when the system does not give the memory.
     pub fn collection_mac(&self, file_id: u64) -> Result<MacKey, Fault> {
-        self.subkey(*b"opcolmac", file_id).map(MacKey)
+        self.subkey(*b"cfcolmac", file_id).map(MacKey)
     }
 
     /// The key that seals the parts of one collection file.
@@ -107,7 +107,7 @@ impl MasterKey {
     ///
     /// `Fault::Resources` when the system does not give the memory.
     pub fn collection_seal(&self, file_id: u64) -> Result<SealKey, Fault> {
-        self.subkey(*b"opcolrec", file_id).map(SealKey)
+        self.subkey(*b"cfcolrec", file_id).map(SealKey)
     }
 
     /// Whether both are the same key, in constant time.

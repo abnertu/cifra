@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use operculum_transport::Transport;
+use cifra_transport::Transport;
 use zbus::names::UniqueName;
 
 use crate::error::Error;

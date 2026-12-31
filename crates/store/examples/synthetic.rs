@@ -1,4 +1,4 @@
-//! Add synthetic items to the collection `login` of `$XDG_DATA_HOME/operculum`.
+//! Add synthetic items to the collection `login` of `$XDG_DATA_HOME/cifra`.
 //!
 //! The password is the first line of standard input. `tests/interop/test_store.py` holds the
 //! same list of items, and reads them with the second reader.
@@ -9,8 +9,8 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::{env, io};
 
-use operculum_crypto::{Fault, Guarded, SecretBytes};
-use operculum_store::{Collection, Meta, Secret, Store};
+use cifra_crypto::{Fault, Guarded, SecretBytes};
+use cifra_store::{Collection, Meta, Secret, Store};
 
 const TIME: u64 = 1_767_225_600;
 
@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok::<_, Fault>(line.len())
     })?;
     let data = env::var_os("XDG_DATA_HOME").ok_or("XDG_DATA_HOME is not set")?;
-    let store = Store::open(&PathBuf::from(data).join("operculum"))?;
+    let store = Store::open(&PathBuf::from(data).join("cifra"))?;
     let login = store.collection("login", &store.unlock(&password)?)?;
     let mut items = Items { login, time: TIME };
 
@@ -55,7 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let number = number.to_string();
         items.add(
             &format!("item {number}"),
-            [("application", "operculum"), ("number", &number)],
+            [("application", "cifra"), ("number", &number)],
             "text/plain",
             format!("secret-{number}").into(),
         )?;
