@@ -21,11 +21,13 @@ This document states what the finished daemon protects and what it does not. It 
 
 - A file shows the item IDs, the times and a salted hash of each attribute pair. A list of likely attributes can match those hashes.
 - A person who can write the directory can put an older file back.
-- A password that `passwd` rejected can open a copy of the key file. Its key slot stays until the next unlock of the lock screen.
+- An old password of the login opens the store until the next unlock of the screen with the new one. A mistyped password of `cifra repair-password` does the same.
+- While the keyring is open, the daemon keeps the master key to add a password.
+- A program of the same user can add a password to an open keyring. A copy of that key file then opens each later collection file, also after the slot is gone from the store.
 - A password change keeps the master key. An old copy of the key file, with the old password, opens later collection files too. After a leak of both, change the secrets at their services.
 - The key derivation needs 64 to 1024 MiB, which exceed the usual memory lock limit. So its memory can reach swap while it runs, and its last block gives the key of a slot. Encrypt the swap.
 - A password change removes the old key slot from the store and not from the disk. The slot can stay in an older copy of the key file and in free blocks.
-- A crash or a failed write during a password change can leave the old key slot in `keys.copy`. `cifra verify --repair` removes it.
+- A crash or a failed write during a password change can leave the old key slot in `keys.copy`. The next unlock of the screen or `cifra verify --repair` removes it.
 - The daemon can put back a lost `keys.copy` beside a `keys` that another program replaced. The copy then opens with the password of the last unlock, also when the new `keys` does not.
 - A removed item, and the old value of a changed one, stay in the older files of the collection, also in `.refused.<n>`. The password opens them.
 - Two items with an equal attribute have an equal hash in the file.
