@@ -12,12 +12,28 @@ The default build refuses the bus of a login session until each gate has a recor
 
 1. Each check passes on the release commit.
 2. Each fuzz target ran 24 CPU hours without a finding.
-3. An instance with synthetic secrets ran for 4 weeks without a fault. A fault starts the 4 weeks again.
-4. The check with the real lock screen passed for 28 nights in a row.
+3. An instance with synthetic secrets ran for 48 hours of its own running time, on one build and without a fault. It made at least 1000 rounds of calls, 28 kills with a new daemon, 28 runs of `cifra verify` and 4 password changes. Its memory and its descriptors stayed below their limits. A fault starts the count again.
+4. The check with the real lock screen passed 28 times in a row on one commit, each time at the first attempt.
 5. Two security reviews by different model families have no open defect.
 6. The way back to gnome-keyring works in a virtual machine.
 7. The threat model and the README are current.
 8. A dry import of a copy of the real file reports no unknown record.
+
+## The shorter time
+
+The first version of this ADR asked for 4 weeks and 28 nights. On 2026-12-31, the user chose 2 days, with the same number of kills, checks and password changes. Tests with simulated dates cover 28 days of snapshots.
+
+2 days do not show:
+
+- A growth of memory or descriptors that is too slow for the limits.
+- An update of the system, the kernel or a client while the store is in use.
+- Many suspends, restarts and days with a switched-off machine.
+
+So the way back is a condition of the switch:
+
+- Gate 6 passes before the switch.
+- The old files of gnome-keyring stay untouched for 28 days or more after it.
+- A secret that is stored after the switch is only in Cifra. The old files do not have it, and only an export brings it back. The document for the switch says so.
 
 ## Consequences
 
