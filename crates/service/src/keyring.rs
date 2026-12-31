@@ -381,6 +381,15 @@ pub trait Keyring: Send + 'static {
         Err(OpenFault::no_store())
     }
 
+    /// Refuse a password before its hash while another program is in the place of this keyring.
+    ///
+    /// # Errors
+    ///
+    /// The code and the text for the client.
+    fn require_store(&self) -> Result<(), OpenFault> {
+        Ok(())
+    }
+
     /// The state of the key file, for a password hash on another thread.
     fn key_state(&self) -> KeyState {
         KeyState::NoStore

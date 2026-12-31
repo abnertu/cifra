@@ -216,6 +216,12 @@ Options:
       --ephemeral
           Keep the secrets in memory only, and lose them at the end. This reads no store and opens no control socket
 
+      --listen-on-stdin
+          Take the control socket from standard input, as a unit with `StandardInput=socket` passes it. The daemon then waits while another program owns org.freedesktop.secrets or holds the store
+
+      --make-directory
+          Make the directory of the store and the directories above it, and end
+
   -h, --help
           Print help (see a summary with '-h')
 

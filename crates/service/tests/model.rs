@@ -377,7 +377,7 @@ mod tests {
         let directory = new_store();
         let mut durable = keyring(&directory);
         open(&mut durable, &directory);
-        control.start(durable);
+        control.set_keyring(durable).await;
 
         let client = bus.connect().await;
         let name = service.unique_name().unwrap().to_owned();

@@ -2,6 +2,10 @@
 
 `cifra` opens, locks and asks the daemon through the socket `$XDG_RUNTIME_DIR/cifra/control`. The directory has mode 0700 and the socket has mode 0600. A daemon with `--ephemeral` has no socket.
 
+- The daemon makes the socket itself, after it holds the store. Before that, it connects to the path. When somebody accepts, it exits with 7 and changes nothing. That can also be systemd, which listens for a daemon that does not run yet.
+- With `--listen-on-stdin`, it takes a listening socket as standard input, from a unit with `StandardInput=socket`. It then [waits](#a-daemon-that-waits) in the place of an exit with 3 or 7.
+- Its memory stays out of core dumps, and no other program of the user can read it.
+
 ## Connection
 
 1. The daemon closes the connection of another user ID.
@@ -86,6 +90,20 @@ A password goes from guarded memory to the socket, and from the socket to guarde
 - For a user without a line in `/etc/passwd`, such as one of a directory service, the keyring does not follow the login. `add-password --pam` and `cifra status` say so. `cifra unlock` opens the keyring.
 - Another `PAM_TYPE` gives the exit status 2.
 
+## A daemon that waits
+
+An exit would make systemd start the daemon again for each client that waits. So a daemon with `--listen-on-stdin` stays, and `status` has the line `waiting`:
+
+| State | Cause | The daemon goes on |
+| --- | --- | --- |
+| `name-taken` | Another program owns `org.freedesktop.secrets`. The line has its name on the bus and its process. | When that program leaves the bus |
+| `in use` | Another program holds the store, such as `cifra recover`. | Within 1 second after that program ends |
+
+- It reads no file of the store.
+- It refuses each request with a password at once, with the answer 2 and before the hash.
+- A call of the bus gets the storage error at once. `Unlock` and `Lock` of the bus leave the keyring out of their answers.
+- The keyring is locked when the daemon goes on.
+
 ## When the keyring has another password
 
 `passwd` can run while the keyring is locked, or while the daemon does not run. The next unlock of the screen then gives `last unlock: stale password`.
@@ -121,6 +139,7 @@ daemon: running (version <v>, process <pid>)
 store: <directory> | none
 unlock: idle | running
 memory lock: ok | failed
+waiting: name-taken (<owner>) | in use (<reason>)
 keys: whole (generation <g>, <n> slots) | refused (<reason>) | missing
 keys.copy: same | differs | refused (<reason>) | missing
 <name>.collection: locked | open | stopped (<reason>) | not served
@@ -139,7 +158,9 @@ attention: <count>
 
 - A collection that is locked or open also shows its generation and the number of its items. So does a whole file of the history.
 - `history` tells whether the last change kept the generation before it ([Durability](durability.md#the-history)). It goes back to `ok` with the next change that does.
+- `waiting` is there only for [a daemon that waits](#a-daemon-that-waits). The lines of the store then follow later.
 - `attention` counts the lines that need a person. These are:
+  - `waiting`.
   - A failed memory lock.
   - A key file that is refused or missing, and a `keys.copy` that is not `same`.
   - A stopped collection.

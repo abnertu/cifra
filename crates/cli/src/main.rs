@@ -18,10 +18,7 @@ use cifra_crypto::{Cost, Guarded, memory_locked};
 use cifra_store::{Error, Held, Reason, Report, Store, Unlocked};
 use clap::{Args, Parser, Subcommand};
 use rustix::io::Errno;
-use rustix::process::{
-    DumpableBehavior, Resource, Rlimit, getegid, geteuid, getgid, getuid, set_dumpable_behavior,
-    setrlimit,
-};
+use rustix::process::{getegid, geteuid, getgid, getuid};
 use rustix::thread::{set_thread_res_gid, set_thread_res_uid};
 
 use crate::password::Passwords;
@@ -233,7 +230,7 @@ fn main() -> ExitCode {
     }
 
     // This comes before each other act, because a password can be in memory after it.
-    if let Err(error) = keep_out_of_core_dumps() {
+    if let Err(error) = cifra_control::process::hide_memory() {
         return Failure::Other(format!("cannot turn off core dumps: {error}")).report();
     }
 
@@ -276,16 +273,6 @@ fn drop_rights() -> Result<(), Errno> {
     } else {
         Err(Errno::PERM)
     }
-}
-
-fn keep_out_of_core_dumps() -> Result<(), Errno> {
-    let none = Rlimit {
-        current: Some(0),
-        maximum: Some(0),
-    };
-    setrlimit(Resource::Core, none)?;
-
-    set_dumpable_behavior(DumpableBehavior::NotDumpable)
 }
 
 /// Print a line that holds no value of the store.

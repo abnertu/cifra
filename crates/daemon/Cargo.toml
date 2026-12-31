@@ -7,12 +7,17 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# No guard against the bus of a login session. Only the package `fixture` for test machines has it.
+fixture = []
+
 [dependencies]
 clap.workspace = true
 cifra-control.workspace = true
 cifra-crypto.workspace = true
 cifra-service.workspace = true
 cifra-store.workspace = true
+futures-util.workspace = true
 rustix = { workspace = true, features = ["net"] }
 tokio = { workspace = true, features = ["io-util", "net", "time"] }
 zbus.workspace = true

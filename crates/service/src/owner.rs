@@ -46,6 +46,13 @@ impl Owned {
         &*self.keyring
     }
 
+    /// Put another keyring in the place of this one.
+    pub fn replace(&mut self, keyring: Box<dyn Keyring>) {
+        let before = self.states();
+        self.keyring = keyring;
+        self.announce_states(&before);
+    }
+
     /// The number of locks so far. An unlock compares it before and after its hash.
     pub fn locks(&self) -> u64 {
         self.locks

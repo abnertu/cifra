@@ -12,6 +12,7 @@ pub mod keyring;
 mod memory;
 mod owner;
 mod path;
+mod waiting;
 
 use std::sync::Arc;
 
@@ -27,6 +28,7 @@ pub use durable::DurableKeyring;
 pub use interfaces::WireSecret;
 pub use keyring::Keyring;
 pub use memory::MemoryKeyring;
+pub use waiting::WaitingKeyring;
 
 use clients::Clients;
 use guard::GuardedServer;

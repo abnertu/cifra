@@ -121,6 +121,9 @@ dependencies = [
 [[package]]
 name = "cifra-control"
 version = "0.0.0"
+dependencies = [
+ "rustix",
+]
 
 [[package]]
 name = "cifra-crypto"
@@ -191,6 +194,7 @@ dependencies = [
  "cifra-service",
  "cifra-store",
  "clap",
+ "futures-util",
  "rustix",
  "tokio",
  "zbus",

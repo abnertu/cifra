@@ -98,22 +98,28 @@ created .../crash/cifra: keys (1 slot, Argon2id 64 MiB, 3 passes), login.collect
 
 `strace` prints the calls of the daemon for one change. Find each step of the recipe. Which step comes one time for two files, and why is that enough?
 
+The first argument of `write` and `fsync` is the number that `openat` gave to the file. The first argument of `renameat` is that of the directory.
+
+The daemon hides its memory from the other programs of the user. So `strace` sees a file name only when both run in a user namespace of their own, which `unshare` makes.
+
 ```bash
-start strace --follow-forks --decode-fds=path --output="$HOME/trace" --trace=write,fsync,renameat
+start unshare --user --map-current-user --keep-caps strace --follow-forks --output="$HOME/trace" --trace=openat,write,fsync,renameat
 put 1
 stop
-grep "crash/cifra" "$HOME/trace" | sed --regexp-extended 's/^[0-9]+ +//; s/<[^>]*\//</g; s/"[^"]*"\.\.\./.../'
+sed --quiet '/O_CREAT/,$p' "$HOME/trace" | grep --extended-regexp 'O_CREAT|CFC|fsync|renameat' | sed --regexp-extended 's/^[0-9]+ +//; s/O_WRONLY[A-Z_|]*/.../; s/"[^"]*"\.\.\./.../; s/ +=/ =/'
 ```
 
 ```text
 unlocked the keyring
-write(...<.login.collection.history.new>, ..., ...) = ...
-fsync(...<.login.collection.history.new>) = 0
-renameat(...<cifra>, ".login.collection.history.new", ...<cifra>, "login.collection.prev") = 0
-write(...<.login.collection.new>, ..., ...) = ...
-fsync(...<.login.collection.new>) = 0
-renameat(...<cifra>, ".login.collection.new", ...<cifra>, "login.collection") = 0
-fsync(...<cifra>) = 0
+openat(..., ".login.collection.history.new", ..., 0600) = ...
+write(..., ..., ...) = ...
+fsync(...) = 0
+renameat(..., ".login.collection.history.new", ..., "login.collection.prev") = 0
+openat(..., ".login.collection.new", ..., 0600) = ...
+write(..., ..., ...) = ...
+fsync(...) = 0
+renameat(..., ".login.collection.new", ..., "login.collection") = 0
+fsync(...) = 0
 ```
 
 ### 2. What does a kill in the middle leave?

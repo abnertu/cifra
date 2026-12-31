@@ -7,15 +7,20 @@ mod password;
 mod socket;
 
 use std::panic;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
-use cifra_service::{Control, DurableKeyring, MemoryKeyring};
-use cifra_store::{Error, Store};
+use cifra_control::process;
+use cifra_service::{Control, DurableKeyring, MemoryKeyring, WaitingKeyring};
+use cifra_store::{Error, Held, Store};
 use clap::Parser;
 use rustix::process::Signal;
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::time::sleep;
+use zbus::Connection;
 
+use crate::bus::Queue;
 use crate::socket::Socket;
 
 /// Provide the Secret Service API to the programs of a session.
@@ -33,14 +38,24 @@ struct Options {
     /// no control socket.
     #[arg(long)]
     ephemeral: bool,
+
+    /// Take the control socket from standard input, as a unit with `StandardInput=socket` passes
+    /// it. The daemon then waits while another program owns org.freedesktop.secrets or holds the
+    /// store.
+    #[arg(long, conflicts_with = "ephemeral")]
+    listen_on_stdin: bool,
+
+    /// Make the directory of the store and the directories above it, and end.
+    #[arg(long, conflicts_with_all = ["ephemeral", "listen_on_stdin"])]
+    make_directory: bool,
 }
 
 /// The reason why the daemon ends by itself.
 enum Failure {
     /// The bus can belong to a login session, which holds real secrets.
     LoginBus,
-    /// Another provider owns the name.
-    NameTaken { owner: String, process: u32 },
+    /// This other provider owns the name.
+    NameTaken(String),
     /// Another program holds the store or the control socket at this path.
     Held(PathBuf),
     /// The bus or the system reported a fault.
@@ -77,9 +92,9 @@ impl Failure {
     fn report(self) -> ExitCode {
         let (status, line) = match self {
             Self::Fault(reason) => (1, reason),
-            Self::NameTaken { owner, process } => (
+            Self::NameTaken(owner) => (
                 3,
-                format!("{owner} (process {process}) owns org.freedesktop.secrets already"),
+                format!("another program owns org.freedesktop.secrets ({owner})"),
             ),
             Self::LoginBus => (
                 4,
@@ -105,6 +120,17 @@ fn main() -> ExitCode {
             place.as_deref().unwrap_or("an unknown place")
         );
     }));
+
+    if let Err(error) = process::hide_memory() {
+        return Failure::Fault(format!("cannot turn off core dumps: {error}")).report();
+    }
+
+    if options.make_directory {
+        return match data_directory().and_then(|path| Ok(cifra_store::make_directory(&path)?)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(failure) => failure.report(),
+        };
+    }
 
     // One thread, so that no thread runs ahead of another (ADR 0006).
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -133,14 +159,24 @@ async fn run(options: &Options) -> Result<(), Failure> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     // A write above the file size limit then gives an error, and does not end the daemon.
     let _too_large = signal(SignalKind::from_raw(Signal::XFSZ.as_raw()))?;
+    let passed = options.listen_on_stdin.then(Socket::inherit).transpose()?;
     let connection = bus::connect().await?;
+    if !options.ephemeral && passed.is_none() {
+        socket::require_free(&runtime_directory()?).await?;
+    }
+
     let (mut tasks, control) = cifra_service::serve(&connection).await?;
-    bus::request_name(&connection).await?;
+    if passed.is_none() {
+        bus::request_name(&connection).await?;
+    }
+
     // The calls so far wait until the keyring is there.
     let socket = async {
         if options.ephemeral {
-            control.start(MemoryKeyring::new());
+            control.set_keyring(MemoryKeyring::new()).await;
             std::future::pending().await
+        } else if let Some(socket) = passed {
+            serve_unit(&connection, control.clone(), socket).await
         } else {
             serve_store(control.clone()).await
         }
@@ -164,19 +200,73 @@ async fn run(options: &Options) -> Result<(), Failure> {
 ///
 /// No file of the store is read before both locks.
 async fn serve_store(control: Control) -> Result<(), Failure> {
-    let unset = |name: &str| Failure::Fault(format!("{name} is not set to an absolute path"));
-    let directory = cifra_control::data_directory().ok_or_else(|| unset("XDG_DATA_HOME"))?;
-    let runtime = cifra_control::socket_directory().ok_or_else(|| unset("XDG_RUNTIME_DIR"))?;
-    cifra_store::make_directory(&directory)?;
-    let store = Store::open(&directory)?
-        .hold()
-        .map_err(|error| match error {
-            Error::InUse => Failure::Held(directory.clone()),
-            error => error.into(),
-        })?;
-    let socket = Socket::bind(&runtime)?;
-    control.start(DurableKeyring::new(store));
+    let directory = data_directory()?;
+    let store = hold(&directory)?;
+    let socket = Socket::bind(&runtime_directory()?).await?;
+    control.set_keyring(DurableKeyring::new(store)).await;
     socket.serve(control, directory).await;
 
     Err(Failure::Fault("the control socket ended".to_owned()))
+}
+
+/// Serve a passed socket from the start, and take the name and the store when they are free.
+///
+/// An exit would let systemd start the daemon again for each client that waits.
+async fn serve_unit(
+    connection: &Connection,
+    control: Control,
+    socket: Socket,
+) -> Result<(), Failure> {
+    let directory = data_directory()?;
+    let start = async {
+        let mut queue = Queue::join(connection).await?;
+        while let Some(owner) = queue.owner().await? {
+            control
+                .set_keyring(WaitingKeyring::name_taken(&owner))
+                .await;
+            queue.changed().await?;
+        }
+
+        let store = loop {
+            match hold(&directory) {
+                Err(Failure::Held(_)) => {
+                    control.set_keyring(WaitingKeyring::in_use()).await;
+                    sleep(Duration::from_secs(1)).await;
+                }
+                result => break result?,
+            }
+        };
+        control.set_keyring(DurableKeyring::new(store)).await;
+
+        Ok(())
+    };
+
+    tokio::try_join!(start, async {
+        socket.serve(control.clone(), directory.clone()).await;
+
+        Err::<(), _>(Failure::Fault("the control socket ended".to_owned()))
+    })
+    .map(drop)
+}
+
+/// Make the directory of the store, and take its lock.
+fn hold(directory: &Path) -> Result<Held, Failure> {
+    cifra_store::make_directory(directory)?;
+
+    Store::open(directory)?.hold().map_err(|error| match error {
+        Error::InUse => Failure::Held(directory.to_owned()),
+        error => error.into(),
+    })
+}
+
+fn data_directory() -> Result<PathBuf, Failure> {
+    cifra_control::data_directory().ok_or_else(|| unset("XDG_DATA_HOME"))
+}
+
+fn runtime_directory() -> Result<PathBuf, Failure> {
+    cifra_control::socket_directory().ok_or_else(|| unset("XDG_RUNTIME_DIR"))
+}
+
+fn unset(name: &str) -> Failure {
+    Failure::Fault(format!("{name} is not set to an absolute path"))
 }

@@ -35,17 +35,20 @@ impl Control {
         }
     }
 
-    /// Give the keyring to its task, which then answers the calls that wait. A second keyring
-    /// changes nothing.
-    pub fn start(&self, keyring: impl Keyring) {
+    /// Give the keyring to its task, which then answers the calls that wait. A later keyring
+    /// takes the place of the first one.
+    pub async fn set_keyring(&self, keyring: impl Keyring) {
+        let keyring = Box::new(keyring);
         let gate = self
             .gate
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        // Without its task, nobody needs a keyring, and the daemon ends.
         if let Some(gate) = gate {
-            // Without a receiver the task ended, and the daemon ends with it.
-            let _ = gate.send(Box::new(keyring));
+            let _ = gate.send(keyring);
+        } else {
+            let _ = self.owner.send(|owned| owned.replace(keyring)).await;
         }
     }
 
@@ -95,13 +98,15 @@ impl Control {
             .await
     }
 
-    /// Refuse when a lock arrived after `seen`, so that no hash runs for nothing.
+    /// Refuse a password whose hash would run for nothing: a lock arrived after `seen`, or
+    /// another program is in the place of the keyring.
     ///
     /// # Errors
     ///
-    /// `Code::Superseded`.
-    pub async fn require_no_lock(&self, seen: Locks) -> Result<(), OpenFault> {
-        self.unless_locked(seen, |_| Ok(())).await
+    /// `Code::Superseded` after a lock, and otherwise the reason of the keyring.
+    pub async fn require_use(&self, seen: Locks) -> Result<(), OpenFault> {
+        self.unless_locked(seen, |owned| owned.keyring().require_store())
+            .await
     }
 
     async fn unless_locked(

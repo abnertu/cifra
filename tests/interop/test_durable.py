@@ -4,6 +4,7 @@ docs/durability.md and docs/control-socket.md hold the rules. Each test runs the
 real daemon and the real `cifra` with a store and a bus of its own.
 """
 
+import fcntl
 import mmap
 import os
 import resource
@@ -43,6 +44,7 @@ from harness import (
     Session,
 )
 from jeepney import DBusAddress, new_method_call
+from jeepney.bus_messages import message_bus
 
 NONE = "/"
 KEY_FILES = ("keys", "keys.copy")
@@ -408,6 +410,228 @@ class TwoDaemonsTest(DurableTest):
 
         self.assertEqual(self.snapshot(), before)
         self.assertRegex(self.report()["daemon"], rf"process {self.daemon.pid}\)$")
+
+
+class UnitTest(DurableTest):
+    """The daemon gets its listener as standard input, as `cifra.socket` gives it."""
+
+    command = [CIFRAD, "--listen-on-stdin"]  # noqa: RUF012
+
+    def prepare(self) -> None:
+        self.runtime_directory.mkdir(mode=0o700)
+        self.path = self.runtime_directory / "control"
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.addCleanup(self.listener.close)
+        self.listener.bind(str(self.path))
+        self.listener.listen()
+
+    def start_daemon(self) -> subprocess.Popen[bytes]:
+        self.log = self.home / "daemon.log"
+        with self.log.open("ab") as log:
+            daemon = subprocess.Popen(
+                self.command, stdin=self.listener.fileno(), stdout=log, stderr=subprocess.STDOUT
+            )
+
+        self.addCleanup(daemon.wait)
+        self.addCleanup(daemon.kill)
+
+        return daemon
+
+    def files(self) -> dict[str, tuple[int, int, int]]:
+        """The identity, the size and the time of the last change of each file of the store."""
+        files = {path.name: path.stat() for path in self.store.iterdir()}
+
+        return {name: (file.st_ino, file.st_size, file.st_ctime_ns) for name, file in files.items()}
+
+    def assert_refused_at_once(self, reason: str) -> None:
+        """No password reaches the store, and `status` tells why."""
+        for command in ("unlock", "repair-password"):
+            text = PASSWORD + b"\n" + b"new\nnew\n" * (command == "repair-password")
+            start = time.monotonic()
+            self.assertIn(reason, self.cifra(command, text=text, status=6))
+            self.assertLess(time.monotonic() - start, 1)
+
+        report = self.report(6)
+        self.assertIn(reason, report["waiting"])
+        self.assertEqual(report["store"], str(self.store))
+
+    def assert_works(self) -> None:
+        """The keyring is locked, and opens."""
+        self.assertNotIn("waiting: ", run(CIFRA, "status").stdout)
+        self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", True))
+        self.unlock()
+        self.assertNotIn("waiting", self.report())
+        session = self.client.open_session()
+        item = self.client.create(session, "label", {}, b"synthetic")
+        self.assertEqual(self.client.read(session, item), b"synthetic")
+
+
+class ListenerTest(UnitTest):
+    def test_a_restart_keeps_the_socket(self) -> None:
+        socket_file = self.path.stat()
+        self.unlock()
+        self.daemon.terminate()
+        self.assertEqual(self.daemon.wait(10), 0, self.log.read_text())
+        # A client that comes between two daemons waits for the next one.
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(10)
+            client.connect(str(self.path))
+            client.sendall(b"CFCT\x01\x01" + bytes(4))
+            self.start()
+            self.assertEqual(client.recv(6, socket.MSG_WAITALL), b"CFCT\x01\x00")
+
+        self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", True))
+        self.assertEqual(self.path.stat().st_ino, socket_file.st_ino)
+
+    def test_another_input(self) -> None:
+        self.kill()
+        first, second = socket.socketpair()
+        with first, second, socket.create_server(("127.0.0.1", 0)) as internet:
+            for given in (subprocess.DEVNULL, first.fileno(), internet.fileno()):
+                with self.subTest(given):
+                    result = subprocess.run(
+                        self.command, stdin=given, capture_output=True, check=False, timeout=10
+                    )
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(b"standard input is not a listening socket", result.stderr)
+
+
+class ByHandTest(UnitTest):
+    """A second daemon that a person starts keeps the socket of the unit."""
+
+    def assert_ends(self) -> None:
+        socket_file = self.path.stat()
+        result = subprocess.run(
+            [CIFRAD], stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=10
+        )
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertIn(str(self.path).encode(), result.stderr)
+        self.assertEqual(self.path.stat().st_ino, socket_file.st_ino)
+
+    def test_before_and_after_the_first_activation(self) -> None:
+        self.assert_ends()
+        self.kill()
+        self.assert_ends()
+        self.start()
+        self.assert_works()
+
+    def test_a_socket_that_nobody_serves(self) -> None:
+        self.kill()
+        self.listener.close()
+        self.command = [CIFRAD]
+        self.daemon = DaemonTest.start_daemon(self)
+        self.wait_for_name()
+        self.wait_for_socket()
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+
+class NameTakenTest(UnitTest):
+    def start(self) -> None:
+        self.owner = self.take_name()
+
+    def take_name(self) -> Client:
+        """A program that owns the name, or waits for it."""
+        client = self.connect()
+        client.connection.send_and_get_reply(message_bus.RequestName(SERVICE), timeout=5)
+
+        return client
+
+    def test_the_daemon_waits_for_the_name(self) -> None:
+        before = self.files()
+        next_owner = self.take_name()
+        self.daemon = self.start_daemon()
+        self.wait_for_socket()
+        for owner in (self.owner, next_owner):
+            name = owner.connection.unique_name
+            deadline = time.monotonic() + 10
+            while f"name-taken ({name}, process {os.getpid()})" not in self.report(6)["waiting"]:
+                self.assertLess(time.monotonic(), deadline, self.report(6))
+                time.sleep(0.02)
+
+            self.assert_refused_at_once(name)
+            owner.close()
+
+        self.wait_for_name()
+        self.client = self.connect()
+        self.client.service("SearchItems", "a{ss}", {})
+        self.assertEqual(self.files(), before)
+        self.assert_works()
+
+    def test_a_signal_ends_the_wait(self) -> None:
+        self.daemon = self.start_daemon()
+        self.wait_for_socket()
+        self.report(6)
+        self.daemon.terminate()
+        self.assertEqual(self.daemon.wait(10), 0, self.log.read_text())
+
+
+class InUseTest(UnitTest):
+    def start(self) -> None:
+        """Start the daemon while `cifra recover` waits for its password."""
+        self.recover = subprocess.Popen(
+            [CIFRA, "recover", "login.collection.prev"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        assert self.recover.stdin
+        self.addCleanup(self.recover.stdin.close)
+        self.addCleanup(self.recover.wait)
+        self.addCleanup(self.recover.kill)
+        directory = os.open(self.store, os.O_RDONLY)
+        self.addCleanup(os.close, directory)
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                break
+
+            fcntl.flock(directory, fcntl.LOCK_UN)
+            self.assertLess(time.monotonic(), deadline, "`cifra recover` takes no lock")
+            time.sleep(0.02)
+
+        super().start()
+
+    def test_the_daemon_waits_for_the_store(self) -> None:
+        before = self.files()
+        start = time.monotonic()
+        for call in (
+            lambda: self.client.service("SearchItems", "a{ss}", {}),
+            lambda: self.client.get(LOGIN, "Collection", "Locked"),
+            lambda: self.client.service("ReadAlias", "s", "default"),
+        ):
+            with self.refused(STORAGE):
+                call()
+
+        self.assertLess(time.monotonic() - start, 1)
+        self.assert_refused_at_once("in use")
+        self.assertEqual(self.files(), before)
+        with self.client.signals("Service", "CollectionCreated") as created:
+            self.recover.kill()
+            self.assertEqual(self.client.next_signal(created), (ROOT, (LOGIN,)))
+
+        self.assert_works()
+
+
+class ProcessTest(DurableTest):
+    def test_the_memory_stays_out_of_core_dumps(self) -> None:
+        directory = Path(f"/proc/{self.daemon.pid}")
+        # A file of a process that is not dumpable belongs to root.
+        self.assertNotEqual((directory / "environ").stat().st_uid, os.getuid())
+        self.assertRegex((directory / "limits").read_text(), r"Max core file size +0 +0 ")
+
+    def test_a_new_data_directory(self) -> None:
+        data = self.home / "new" / "share"
+        for _ in range(2):
+            subprocess.run(
+                [CIFRAD, "--make-directory"],
+                env={"XDG_DATA_HOME": str(data)},
+                check=True,
+                timeout=10,
+            )
+            self.assertEqual((data / "cifra").stat().st_mode & 0o777, 0o700)
+            self.assertEqual(list((data / "cifra").iterdir()), [])
 
 
 class ControlTest(DurableTest):

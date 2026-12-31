@@ -1,6 +1,8 @@
 //! The control socket. `docs/control-socket.md` holds its rules.
 
 use std::io::{self, Read};
+use std::os::fd::AsFd;
+use std::os::unix;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net;
 use std::path::{Path, PathBuf};
@@ -18,7 +20,8 @@ use cifra_service::{Control, Ended, Locks};
 use cifra_store::vfs::{RealFs, Vfs};
 use cifra_store::{Error, Store, Unlocked};
 use rustix::io::Errno;
-use rustix::net::{RecvFlags, recv};
+use rustix::net::sockopt::{socket_acceptconn, socket_domain};
+use rustix::net::{AddressFamily, RecvFlags, recv};
 use rustix::process::getuid;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -40,14 +43,34 @@ const HELPER_LIMIT: Duration = Duration::from_secs(20);
 /// The socket in its directory, which this daemon alone holds.
 pub struct Socket {
     listener: UnixListener,
-    /// The directory with its lock. Without it, a second daemon would take the path of the
-    /// socket away.
-    _directory: RealFs,
+    /// The directory with its lock, so that two daemons never make the socket at one time.
+    /// systemd made a passed listener, and [`require_free`] finds that one.
+    _directory: Option<RealFs>,
 }
 
 impl Socket {
+    /// Take the listener that systemd passes as standard input.
+    pub fn inherit() -> Result<Self, Failure> {
+        let input = io::stdin().as_fd().try_clone_to_owned()?;
+        let is_listener = socket_domain(&input) == Ok(AddressFamily::UNIX)
+            && socket_acceptconn(&input) == Ok(true);
+        if !is_listener {
+            let reason = "standard input is not a listening socket";
+
+            return Err(Failure::Fault(reason.to_owned()));
+        }
+
+        let listener = unix::net::UnixListener::from(input);
+        listener.set_nonblocking(true)?;
+
+        Ok(Self {
+            listener: UnixListener::from_std(listener)?,
+            _directory: None,
+        })
+    }
+
     /// Take the directory, and listen there.
-    pub fn bind(directory: &Path) -> Result<Self, Failure> {
+    pub async fn bind(directory: &Path) -> Result<Self, Failure> {
         let path = directory.join(SOCKET);
         cifra_store::make_directory(directory)?;
         let held = RealFs::open(directory)?;
@@ -55,6 +78,7 @@ impl Socket {
             Errno::WOULDBLOCK => Failure::Held(path.clone()),
             error => Failure::Fault(format!("cannot lock {}: {error}", directory.display())),
         })?;
+        require_free(directory).await?;
         let named = |error: io::Error| Failure::Fault(format!("{}: {error}", path.display()));
         match held.unlink(SOCKET) {
             Ok(()) | Err(Errno::NOENT) => {}
@@ -67,7 +91,7 @@ impl Socket {
 
         Ok(Self {
             listener,
-            _directory: held,
+            _directory: Some(held),
         })
     }
 
@@ -102,6 +126,27 @@ impl Socket {
                 Err(_) => sleep(Duration::from_millis(100)).await,
             }
         }
+    }
+}
+
+/// Refuse when somebody listens at the control socket. That can also be systemd, for a daemon that
+/// does not run yet.
+pub async fn require_free(directory: &Path) -> Result<(), Failure> {
+    let path = directory.join(SOCKET);
+    match UnixStream::connect(&path).await {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            Ok(())
+        }
+        // A listener with a full queue.
+        Err(error) if error.kind() != io::ErrorKind::WouldBlock => {
+            Err(Failure::Fault(format!("{}: {error}", path.display())))
+        }
+        _ => Err(Failure::Held(path)),
     }
 }
 
@@ -184,7 +229,7 @@ impl Daemon {
             drop(passwords);
 
             (Code::Busy, "busy: another unlock runs".to_owned())
-        } else if let Err(fault) = self.control.require_no_lock(seen).await {
+        } else if let Err(fault) = self.control.require_use(seen).await {
             (fault.code, fault.text)
         } else if kind == Kind::Unlock {
             self.hash_and_open(passwords.login, seen).await

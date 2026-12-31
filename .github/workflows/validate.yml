@@ -28,5 +28,9 @@ jobs:
       - name: Install Nix
         uses: cachix/install-nix-action@b85815f71a6de0ddee80b8a80a98d43f4bcc66c7 # v31
 
+      # The check `syscall-order` traces a program in a user namespace, which Ubuntu restricts.
+      - name: Allow User Namespaces
+        run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Run the Flake Checks
         run: nix flake check --no-update-lock-file --print-build-logs

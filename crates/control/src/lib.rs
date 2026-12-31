@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod accounts;
+pub mod process;
 
 use std::env;
 use std::fmt::{self, Display, Write};

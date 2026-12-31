@@ -14,15 +14,21 @@ from pathlib import Path
 from durable import CIFRA, CIFRAD, PASSWORD, DurableTest
 
 STRACE = shutil.which("strace") or "strace"
+UNSHARE = shutil.which("unshare") or "unshare"
 CALL = re.compile(r"(\w+)\((.*)\)\s+= (\d+)")
 NAMES = re.compile(r'"([^"]*)"')
 
 
 def strace(trace: Path, *command: str) -> list[str]:
-    """The command under strace. The command stays the child, so a kill hits it."""
-    calls = "trace=openat,write,fsync,fdatasync,renameat,renameat2"
+    """The command under strace. The command stays the child, so a kill hits it.
 
-    return [STRACE, "-D", "-f", "-o", str(trace), "-e", calls, *command]
+    Both programs hide their memory. strace sees the names only with rights over
+    the user namespace of the program, so both run in a new one.
+    """
+    calls = "trace=openat,write,fsync,fdatasync,renameat,renameat2"
+    namespace = [UNSHARE, "--user", "--map-current-user", "--keep-caps", "--"]
+
+    return [*namespace, STRACE, "-D", "-f", "-o", str(trace), "-e", calls, *command]
 
 
 def read_calls(trace: Path) -> list[tuple[str, str, list[str]]]:

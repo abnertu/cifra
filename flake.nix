@@ -53,6 +53,7 @@
         pkgs.libsecret
         pkgs.strace
         pkgs.systemd
+        pkgs.util-linux
       ];
 
       # The tests of the daemon and the kill loop. A change to a document then runs none of them.

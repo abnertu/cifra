@@ -26,6 +26,9 @@ pub fn memory_locked() -> bool {
 /// The memory has a guard page on each side, stays out of a core dump and is locked against
 /// swap where the limit of the process allows it. It is filled one time and then read-only. The
 /// bytes are wiped when the value goes. Only [`Guarded::send`] gives them out of this crate.
+///
+/// A fork would copy the memory. Neither program forks without `exec`, so nothing sets
+/// `MADV_DONTFORK`.
 pub struct Guarded {
     start: NonNull<u8>,
     length: usize,
