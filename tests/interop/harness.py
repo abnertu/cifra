@@ -124,6 +124,9 @@ def session_key(shared: int) -> bytes:
 class Client:
     """One connection to the bus."""
 
+    # The seconds until a call without an answer fails.
+    timeout: float = 10
+
     def __init__(self, bus: str = "SESSION") -> None:
         self.connection: DBusConnection = open_dbus_connection(bus)
 
@@ -137,7 +140,7 @@ class Client:
         """Call a method of the daemon and return the body of its answer."""
         address = DBusAddress(path, SERVICE, interface)
         message = new_method_call(address, member, signature or None, body)
-        reply = self.connection.send_and_get_reply(message, timeout=10)
+        reply = self.connection.send_and_get_reply(message, timeout=self.timeout)
         if reply.header.message_type is MessageType.error:
             raise RemoteError(reply.header.fields[HeaderFields.error_name], reply.body)
 

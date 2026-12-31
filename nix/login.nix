@@ -4,6 +4,7 @@
   pkgs,
   cifra,
   fixture,
+  soak,
 }:
 let
   inherit (pkgs) lib;
@@ -20,18 +21,23 @@ let
     python = "${python}/bin/python3";
     pamtester = "${pkgs.pamtester}/bin/pamtester";
     tests = "${../tests/login}";
+    soak = "${soak}";
+    sd_switch = "${pkgs.sd-switch}/bin/sd-switch";
+  };
+
+  user = {
+    virtualisation.memorySize = lib.mkDefault 1024;
+    users.users.alice = {
+      isNormalUser = true;
+      uid = 1000;
+      password = "alice-Synthetic-1";
+    };
   };
 
   machine =
     { pkgs, ... }:
     {
-      virtualisation.memorySize = 1024;
       users.users = {
-        alice = {
-          isNormalUser = true;
-          uid = 1000;
-          password = "alice-Synthetic-1";
-        };
         bob = {
           isNormalUser = true;
           uid = 1001;
@@ -61,13 +67,10 @@ let
 
   # `script` calls the subtests of tests/login with the object `vm`.
   test =
-    name: script: module:
+    name: script: modules:
     pkgs.testers.runNixOSTest {
       name = "cifra-${name}";
-      nodes.machine.imports = [
-        machine
-        module
-      ];
+      nodes.machine.imports = [ user ] ++ modules;
       # pyright and ruff check the modules in tests/login.
       skipTypeCheck = true;
       skipLint = true;
@@ -87,7 +90,11 @@ let
     let
       subtests = builtins.replaceStrings [ "-" ] [ "_" ] name;
     in
-    test name "import ${subtests}; ${subtests}.run(vm)";
+    module:
+    test name "import ${subtests}; ${subtests}.run(vm)" [
+      machine
+      module
+    ];
 
   # The real compositor and the real lock screen. tty1 starts them without a password, as on a
   # desktop that begins locked.
@@ -199,17 +206,40 @@ in
     };
   };
 
+  # A session with gnome-keyring, which PAM opens, and without a file of the package `fixture`. The
+  # unit of the soak comes into the home as Home Manager brings it.
+  checks.soak-unit = test "soak-unit" "import soak_unit; soak_unit.run(vm)" [
+    {
+      virtualisation = {
+        memorySize = 2048;
+        # The share of the host does not come back after a suspend, and this image does.
+        useNixStoreImage = true;
+      };
+      services.gnome.gnome-keyring.enable = true;
+      # The test driver sets a panic, and one subtest needs a kill for memory.
+      boot.kernel.sysctl."vm.panic_on_oom" = lib.mkForce 0;
+      security.pam.services.login.enableGnomeKeyring = true;
+      environment.systemPackages = [ pkgs.libsecret ];
+    }
+  ];
+
   # The two parts of one run of the workflow `Check the Lock Screen`. The control has no line of
   # Cifra, so a failure there is none of Cifra.
-  lock-control = test "lock-control" "import lock_screen; lock_screen.control(vm)" {
-    imports = [ desktop ];
-    security.pam.services = {
-      hyprlock.text = "auth requisite pam_unix.so";
-      passwd.rules.password.cifra.enable = false;
-    };
-  };
-  lock-check = test "lock-check" "import lock_screen; lock_screen.run(vm)" {
-    imports = [ desktop ];
-    security.pam.services.hyprlock.text = "auth requisite pam_unix.so\n${pam.lock}";
-  };
+  lock-control = test "lock-control" "import lock_screen; lock_screen.control(vm)" [
+    machine
+    desktop
+    {
+      security.pam.services = {
+        hyprlock.text = "auth requisite pam_unix.so";
+        passwd.rules.password.cifra.enable = false;
+      };
+    }
+  ];
+  lock-check = test "lock-check" "import lock_screen; lock_screen.run(vm)" [
+    machine
+    desktop
+    {
+      security.pam.services.hyprlock.text = "auth requisite pam_unix.so\n${pam.lock}";
+    }
+  ];
 }

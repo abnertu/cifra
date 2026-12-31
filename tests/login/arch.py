@@ -23,6 +23,7 @@ import arch_pin  # noqa: E402
 import login_faults  # noqa: E402
 import login_units  # noqa: E402
 import login_unlock  # noqa: E402
+import soak_unit  # noqa: E402
 from vm import ALICE, DATA, RUNTIME, SOCKET, Vm  # noqa: E402
 
 NAME = "cifra-arch-login"
@@ -203,6 +204,16 @@ def dbus(vm: Container) -> None:
     login_units.dbus(vm)
 
 
+def soak(vm: Container) -> None:
+    """the long soak runs in its sandbox, and ends without its declaration"""
+    soak_unit.switch(vm, is_declared=True)
+    soak_unit.wait_for_report(vm, "rounds", 1)
+    # The probe looks for the control socket of gnome-keyring.
+    soak_unit.control(vm, "start", "gnome-keyring-daemon.socket")
+    soak_unit.sandbox(vm)
+    soak_unit.withdraw(vm)
+
+
 def main() -> None:
     tools = json.loads(Path(sys.argv[1]).read_text())
     build_image()
@@ -213,6 +224,8 @@ def main() -> None:
             dbus(vm)
 
         login_faults.run(vm)
+        with vm.subtest(f"soak: {soak.__doc__}"):
+            soak(vm)
 
 
 if __name__ == "__main__":

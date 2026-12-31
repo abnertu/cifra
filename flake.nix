@@ -64,8 +64,11 @@
         fileset.toSource {
           root = ./.;
           fileset = fileset.unions [
+            ./scripts/gates.py
             ./scripts/soak.py
+            ./scripts/soak_live.py
             ./tests/interop
+            ./tests/soak
             ./tests/vectors
           ];
         };
@@ -110,11 +113,39 @@
         # The programs without the guard, with their units. Never install it outside of a test machine.
         fixture = import ./nix/fixture.nix { inherit pkgs cifra; };
 
+        # The long soak of gate 3 with its user unit. A change that is not committed has no commit here, and
+        # its run never counts.
+        soak = import ./nix/soak.nix {
+          inherit pkgs cifra;
+          python = interopPython pkgs;
+          source = testSource;
+          commit = self.rev or "unknown";
+        };
+
         # The paths that `just arch-login` gives to its container.
-        arch-tools = (import ./nix/login.nix { inherit pkgs cifra fixture; }).archTools;
+        arch-tools =
+          (import ./nix/login.nix {
+            inherit
+              pkgs
+              cifra
+              fixture
+              soak
+              ;
+          }).archTools;
 
         # The check of the lock screen. The workflow `Check the Lock Screen` runs both parts.
-        inherit (import ./nix/login.nix { inherit pkgs cifra fixture; }) lock-control lock-check;
+        inherit
+          (import ./nix/login.nix {
+            inherit
+              pkgs
+              cifra
+              fixture
+              soak
+              ;
+          })
+          lock-control
+          lock-check
+          ;
 
         # The example program that fills a store for the interop tests. It is no part of the package.
         synthetic = cifra.overrideAttrs {
@@ -129,7 +160,12 @@
       checks = forAllSystems (
         pkgs:
         let
-          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) cifra fixture synthetic;
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system})
+            cifra
+            fixture
+            soak
+            synthetic
+            ;
           sourceCheck =
             name: hint: script:
             pkgs.runCommand "cifra-${name}"
@@ -171,7 +207,14 @@
                 touch "$out"
               '';
         in
-        (import ./nix/login.nix { inherit pkgs cifra fixture; }).checks
+        (import ./nix/login.nix {
+          inherit
+            pkgs
+            cifra
+            fixture
+            soak
+            ;
+        }).checks
         // {
           # The build runs the unit tests.
           package = cifra;
@@ -282,6 +325,9 @@
               --least-rounds 40 --least-torn 5
           '';
 
+          # The long soak of gate 3 with a faster clock, and with faults from outside.
+          soak-live = durableTest "soak-live" "timeout 900 python -B ${testSource}/tests/soak/test_soak_live.py --verbose";
+
           # The model of the store tests has no real file system, and this check runs one.
           syscall-order = durableTest "syscall-order" ''
             timeout 120 python -B ${testSource}/tests/interop/test_syscalls.py --verbose
@@ -346,7 +392,7 @@
           source-format = sourceCheck "source-format" "A file is not formatted. Run `just fmt`." ''
             cargo fmt --all --check
             ruff format --no-cache --check .
-            python scripts/blank-lines.py docs/learn/examples scripts/arch_pin.py scripts/gates.py scripts/lab.py scripts/reference.py scripts/soak.py tests
+            python scripts/blank-lines.py docs/learn/examples scripts/arch_pin.py scripts/gates.py scripts/lab.py scripts/reference.py scripts/soak.py scripts/soak_live.py tests
             nixfmt --check flake.nix nix/*.nix
             rumdl fmt --no-cache --check .
             yamlfmt -lint .github .yamlfmt .yamllint.yml

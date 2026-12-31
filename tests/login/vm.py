@@ -52,6 +52,8 @@ class Vm:
     """The machine, with the commands of the user alice."""
 
     path = PATH
+    # This file shows that the login of alice is done.
+    ready = SOCKET
     # The primary group of alice.
     group = 100
 
@@ -74,7 +76,7 @@ class Vm:
         self.machine.send_chars("alice\n")
         self.machine.wait_until_tty_matches("1", "Password: ")
         self.machine.send_chars(f"{self.password}\n")
-        self.machine.wait_until_succeeds(f"test -S {SOCKET}", timeout=60)
+        self.machine.wait_until_succeeds(f"test -S {self.ready}", timeout=60)
 
     def start_again(self) -> None:
         """End everything that runs for alice, and begin with a new login."""

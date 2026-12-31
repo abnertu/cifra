@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Count gates 3 and 4 of docs/adr/0008-gates-for-real-secrets.md for one commit.
 
-Gate 3 needs the report of a finished soak: `soak.py report --json --root DIRECTORY`. Gate 4 asks
+Gate 3 needs the report of a finished soak: `soak_live.py report --json --root DIRECTORY`. Gate 4 asks
 GitHub for the runs of the workflow `Check the Lock Screen`.
 
 A count can come from an earlier commit with the same inputs: `--counted COMMIT`. The commit that

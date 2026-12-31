@@ -155,6 +155,9 @@ class Watch:
 class Run:
     """One bus, one store and the daemons that serve it one after the other."""
 
+    # The seconds until a daemon must serve.
+    start_limit: float = 10
+
     def __init__(self, home: Path, seed: int, address: str | None) -> None:
         self.home = home
         self.random = random.Random(seed)
@@ -173,6 +176,7 @@ class Run:
         self.address = address
         self.torn = 0
         self.is_killed = threading.Event()
+        self.bus_process: subprocess.Popen[str] | None = None
 
     @contextmanager
     def bus(self) -> Iterator[None]:
@@ -190,6 +194,7 @@ class Run:
                     stdout=subprocess.PIPE,
                     text=True,
                 )
+                self.bus_process = bus
                 assert bus.stdout
                 self.address = bus.stdout.readline().strip()
 
@@ -261,7 +266,7 @@ class Run:
 
     def wait_for(self, daemon: subprocess.Popen[bytes], client: Client) -> None:
         """Wait until this daemon owns the name and has its control socket."""
-        end = time.monotonic() + 10
+        end = time.monotonic() + self.start_limit
         while (owner := self.owner(client)) is None:
             if daemon.poll() is not None or time.monotonic() > end:
                 raise DifferenceError(f"the daemon took no name: {self.log.read_text()}")
@@ -272,13 +277,21 @@ class Run:
             raise ForeignBusError(f"process {owner} owns {SERVICE}, and not the daemon of this run")
 
         # The daemon takes its name before it listens on its socket.
-        while subprocess.run(
-            [os.environ["TEST_CIFRA"], "status"],
-            env=self.environment,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
+        while (
+            result := subprocess.run(
+                [os.environ["TEST_CIFRA"], "status"],
+                env=self.environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                check=False,
+            )
         ).returncode:
+            # 1 is an answer that is missing. Each other status is one that stays.
+            if result.returncode != 1:
+                raise DifferenceError(
+                    f"`cifra status` exited with {result.returncode}: {result.stdout.decode()}"
+                )
+
             if daemon.poll() is not None or time.monotonic() > end:
                 raise DifferenceError(f"the daemon gave no report: {self.log.read_text()}")
 
@@ -291,6 +304,10 @@ class Run:
             found: dict[int, tuple[str, Version]] = {}
             for path in client.get(LOGIN, "Collection", "Items")[1]:
                 attributes = client.get(path, "Item", "Attributes")[1]
+                # A locked keyring shows its items without their attributes.
+                if "number" not in attributes:
+                    raise DifferenceError(f"{path} has no number. Is the keyring locked?")
+
                 number = int(attributes["number"])
                 entry = self.ledger.entries.get(number)
                 if entry is None or number in found:
@@ -339,6 +356,7 @@ class Run:
         # The entry is pending before the call goes out.
         entry.pending = new
         entry.is_pending = True
+        self.on_pending()
         if new is None:
             client.item(entry.path, "Delete")
         elif old is None:
@@ -355,6 +373,9 @@ class Run:
         entry.acknowledged = new
         entry.is_pending = False
         self.ledger.done += 1
+
+    def on_pending(self) -> None:
+        """A ledger on the disk gets its write here. This one is in memory."""
 
     def write(self, writer: int, seed: int, first: int, faults: list[Exception]) -> None:
         """Send changes until the daemon ends. Each client has its own items."""

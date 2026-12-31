@@ -55,13 +55,26 @@ The checks with a name that starts with `login` boot a NixOS machine with the pa
 
 ## The check on Arch Linux
 
-`just arch-login` runs the subtests of `login-unlock` and `login-faults`, and the subtest `dbus`, in a rootless podman container. It has the systemd, the PAM and the D-Bus daemon of Arch Linux, and gnome-keyring is installed.
+`just arch-login` runs the subtests of `login-unlock` and `login-faults`, and the subtests `dbus` and `soak`, in a rootless podman container. It has the systemd, the PAM and the D-Bus daemon of Arch Linux, and gnome-keyring is installed.
 
 - The container has no network, reads the Nix store of the host, and goes away at the end. The image `localhost/cifra-arch-login` stays, so only the first run downloads packages.
 - A new user manager is in the place of a restart, because a container cannot start the machine again.
 - `checks/arch.json` locks the image and the date of the packages. Run `python3 scripts/arch_pin.py update` in each commit that changes `flake.lock`. The workflow `Check the Arch Pin` runs each day and fails when the date is older than 60 days.
 
 The check `power-cut` boots such a machine too, with `nix/power.nix` and `tests/power/`. It replays the log of `dm-log-writes` and stops at each flush. A failure names the file system, the number of the look and what the store had to hold.
+
+## The long soak
+
+Gate 3 of [ADR 0008](adr/0008-gates-for-real-secrets.md) needs `scripts/soak_live.py live`, which runs until its count is full. The package `soak` has the program and the user unit `cifra-soak.service`. It uses the default package with the guard, a bus of its own and synthetic secrets.
+
+- All acts follow the running time of the program. A stop or a suspend adds nothing.
+- The first fault ends the run for good. `fault.json` in the root then has its class and its evidence, and each later start ends at once. A new run needs a new root.
+- A class other than `cifra` needs proof in the evidence.
+- The unit sees no file of the home but its root, `~/.local/state/cifra-soak`, and not the bus of the session.
+- `cifra-soak report --root ~/.local/state/cifra-soak` prints the counts. With `--json`, it prints the form for `scripts/gates.py`.
+- Build the package from a commit. A run of changes that are not committed never counts.
+
+The check `soak-live` runs the program with a faster clock and with faults from outside. The check `soak-unit` runs the unit in a session with gnome-keyring, and also suspends the machine, fills its disk and lets the kernel end the daemon for memory.
 
 ## The check of the lock screen
 
