@@ -12,6 +12,7 @@ mod session;
 use std::mem;
 use std::sync::Arc;
 
+use cifra_store::Secret;
 use cifra_transport::Transport;
 use serde::{Deserialize, Serialize};
 use zbus::fdo::DBusProxy;
@@ -31,7 +32,7 @@ use session::Session;
 use crate::clients::Clients;
 use crate::error::Error;
 use crate::guard::GuardedServer;
-use crate::keyring::{Attributes, Secret};
+use crate::keyring::Attributes;
 use crate::owner::{Change, Owner};
 use crate::path;
 
@@ -126,10 +127,9 @@ impl Context {
     fn open(&self, client: &UniqueName<'_>, mut secret: WireSecret) -> Result<Secret, Error> {
         let session = self.session(client, &secret.session)?;
 
-        Ok(Secret {
-            value: session.open(&secret.parameters, mem::take(&mut secret.value))?,
-            content_type: mem::take(&mut secret.content_type),
-        })
+        let value = session.open(&secret.parameters, mem::take(&mut secret.value))?;
+
+        Ok(Secret::new(&secret.content_type, value)?)
     }
 
     /// Forget a client that left before its new session or prompt was in the table. The
@@ -151,15 +151,15 @@ impl Context {
 fn seal(
     transport: &Transport,
     session: OwnedObjectPath,
-    secret: Secret,
+    secret: &Secret,
 ) -> Result<WireSecret, Error> {
-    let mut sealed = transport.seal(&secret.value)?;
+    let mut sealed = transport.seal(secret.value())?;
 
     Ok(WireSecret {
         session,
         parameters: sealed.parameters,
         value: mem::take(&mut sealed.value),
-        content_type: secret.content_type,
+        content_type: secret.content_type().to_owned(),
     })
 }
 

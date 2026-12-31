@@ -201,7 +201,7 @@ impl Service {
 
         found
             .into_iter()
-            .map(|(item, secret)| Ok((item, seal(&transport, session.clone(), secret)?)))
+            .map(|(item, secret)| Ok((item, seal(&transport, session.clone(), &secret)?)))
             .collect()
     }
 

@@ -147,6 +147,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "cifra-crypto",
+ "cifra-store",
  "cifra-transport",
  "futures-util",
  "serde",

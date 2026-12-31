@@ -57,7 +57,7 @@ impl Item {
             .ask(move |owned| owned.keyring().secret(&id))
             .await?;
 
-        Ok((seal(&transport, session, secret)?,))
+        Ok((seal(&transport, session, &secret)?,))
     }
 
     /// Replace the secret.
@@ -87,7 +87,13 @@ impl Item {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<Attributes, Error> {
-        Ok(self.info(&emitter).await?.attributes)
+        let info = self.info(&emitter).await?;
+
+        Ok(info
+            .meta
+            .attributes()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect())
     }
 
     #[zbus(property)]
@@ -105,7 +111,7 @@ impl Item {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<String, Error> {
-        Ok(self.info(&emitter).await?.label)
+        Ok(self.info(&emitter).await?.meta.label().to_owned())
     }
 
     #[zbus(property)]

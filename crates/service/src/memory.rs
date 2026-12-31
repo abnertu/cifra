@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cifra_crypto::SecretBytes;
+use cifra_store::{Meta, Secret, limits};
 
 use crate::keyring::{
-    Attributes, CollectionInfo, Edit, ItemId, ItemInfo, Keyring, NewItem, Refusal, Secret, Stored,
+    Attributes, CollectionInfo, Edit, ItemId, ItemInfo, Keyring, NewItem, Refusal, Stored, pairs,
 };
 
 /// The collection that has the alias `default`.
@@ -35,8 +36,7 @@ struct Collection {
 }
 
 struct Item {
-    label: String,
-    attributes: Attributes,
+    meta: Meta,
     secret: Secret,
     created: u64,
     modified: u64,
@@ -54,6 +54,33 @@ impl Collection {
             items: BTreeMap::new(),
         }
     }
+
+    /// Refuse an item of `size` bytes beside the others, when `replaced` goes for it.
+    fn check_size(&self, size: usize, replaced: Option<&str>) -> Result<(), Refusal> {
+        let others = self
+            .items
+            .iter()
+            .filter(|(name, _)| Some(name.as_str()) != replaced);
+        let (count, sum) = others.fold((1, size), |(count, sum), (_, item)| {
+            (count + 1, sum + item_size(&item.meta, &item.secret))
+        });
+
+        if count > limits::ITEMS || sum > limits::COLLECTION_FILE {
+            Err(Refusal::Limit("the collection is full"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The bytes that a client gave for an item.
+fn item_size(meta: &Meta, secret: &Secret) -> usize {
+    let attributes: usize = meta
+        .attributes()
+        .map(|(name, value)| name.len() + value.len())
+        .sum();
+
+    meta.label().len() + attributes + secret.content_type().len() + secret.value().expose().len()
 }
 
 impl MemoryKeyring {
@@ -135,9 +162,7 @@ impl Keyring for MemoryKeyring {
             .items
             .iter()
             .filter(|(_, item)| {
-                attributes
-                    .iter()
-                    .all(|(name, value)| item.attributes.get(name) == Some(value))
+                pairs(attributes).all(|pair| item.meta.attributes().any(|there| there == pair))
             })
             .map(|(name, _)| id(collection, name))
             .collect();
@@ -149,8 +174,7 @@ impl Keyring for MemoryKeyring {
         let (collection, item) = self.find_item(id)?;
 
         Ok(ItemInfo {
-            label: item.label.clone(),
-            attributes: item.attributes.clone(),
+            meta: Meta::new(item.meta.label(), item.meta.attributes())?,
             locked: collection.locked,
             created: item.created,
             modified: item.modified,
@@ -163,10 +187,9 @@ impl Keyring for MemoryKeyring {
             return Err(Refusal::IsLocked);
         }
 
-        Ok(Secret {
-            value: SecretBytes::new(item.secret.value.expose().to_vec()),
-            content_type: item.secret.content_type.clone(),
-        })
+        let value = SecretBytes::new(item.secret.value().expose().to_vec());
+
+        Ok(Secret::new(item.secret.content_type(), value)?)
     }
 
     fn lock(&mut self, collection: &str) -> Result<bool, Refusal> {
@@ -184,6 +207,8 @@ impl Keyring for MemoryKeyring {
 
     fn rename(&mut self, collection: &str, label: String) -> Result<(), Refusal> {
         let collection = self.find_open(collection)?;
+        // The rules for the label of an item are those for the label of a collection.
+        Meta::new(&label, [])?;
         collection.label = label;
         collection.modified = now();
 
@@ -195,47 +220,58 @@ impl Keyring for MemoryKeyring {
         // The fixed width keeps the names in the order of the creation.
         let next = format!("{:016x}", self.stored);
         let place = self.find_open(collection)?;
-        place.modified = now;
         let same = place
             .items
-            .iter_mut()
-            .find(|(_, old)| replace && old.attributes == item.attributes);
-        if let Some((name, old)) = same {
-            old.label = item.label;
-            old.secret = item.secret;
-            old.modified = now;
-
-            return Ok(Stored::Replaced(id(collection, name)));
-        }
-
-        let created = id(collection, &next);
+            .iter()
+            .find(|(_, old)| replace && old.meta.attributes().eq(item.meta.attributes()))
+            .map(|(name, old)| (name.clone(), old.created));
+        let size = item_size(&item.meta, &item.secret);
+        place.check_size(size, same.as_ref().map(|(name, _)| name.as_str()))?;
+        place.modified = now;
+        let (name, created) = same.clone().unwrap_or((next, now));
+        let stored = id(collection, &name);
         place.items.insert(
-            next,
+            name,
             Item {
-                label: item.label,
-                attributes: item.attributes,
+                meta: item.meta,
                 secret: item.secret,
-                created: now,
+                created,
                 modified: now,
             },
         );
+        if same.is_some() {
+            return Ok(Stored::Replaced(stored));
+        }
+
         self.stored += 1;
 
-        Ok(Stored::Created(created))
+        Ok(Stored::Created(stored))
     }
 
     fn edit(&mut self, id: &ItemId, edit: Edit) -> Result<(), Refusal> {
         // A missing item comes first, because a lock hides nothing about it.
         self.find_item(id)?;
         let collection = self.find_open(&id.collection)?;
+        let old = collection
+            .items
+            .get(&id.name)
+            .ok_or(Refusal::NoSuchObject)?;
+        let (meta, secret) = edit.apply(&old.meta)?;
+        let size = item_size(
+            meta.as_ref().unwrap_or(&old.meta),
+            secret.as_ref().unwrap_or(&old.secret),
+        );
+        collection.check_size(size, Some(&id.name))?;
         let item = collection
             .items
             .get_mut(&id.name)
             .ok_or(Refusal::NoSuchObject)?;
-        match edit {
-            Edit::Label(label) => item.label = label,
-            Edit::Attributes(attributes) => item.attributes = attributes,
-            Edit::Secret(secret) => item.secret = secret,
+        if let Some(meta) = meta {
+            item.meta = meta;
+        }
+
+        if let Some(secret) = secret {
+            item.secret = secret;
         }
 
         let now = now();

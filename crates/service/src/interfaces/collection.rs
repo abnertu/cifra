@@ -6,7 +6,7 @@ use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, interface};
 
 use super::{Context, WireSecret, attributes, caller, label};
 use crate::error::Error;
-use crate::keyring::{Attributes, CollectionInfo, NewItem};
+use crate::keyring::{self, Attributes, CollectionInfo, NewItem};
 use crate::path;
 
 /// The collections, at their own paths and at the paths of their aliases.
@@ -85,8 +85,7 @@ impl Collection {
             .map(attributes)
             .transpose()?;
         let item = NewItem {
-            label: label.unwrap_or_default(),
-            attributes: attributes.unwrap_or_default(),
+            meta: keyring::meta(&label.unwrap_or_default(), &attributes.unwrap_or_default())?,
             secret,
         };
         let path = emitter.path().to_string();

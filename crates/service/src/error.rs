@@ -1,5 +1,6 @@
 //! The errors that a client gets.
 
+use cifra_store::Failure;
 use cifra_transport::Error as TransferError;
 use zbus::{DBusError, fdo};
 
@@ -36,6 +37,11 @@ impl Error {
         fdo::Error::LimitsExceeded(reason.to_owned()).into()
     }
 
+    /// The disk or a file keeps the daemon from its work.
+    pub fn storage(reason: &str) -> Self {
+        fdo::Error::IOError(reason.to_owned()).into()
+    }
+
     /// The daemon has a fault.
     pub fn fault(reason: &str) -> Self {
         fdo::Error::Failed(reason.to_owned()).into()
@@ -55,7 +61,17 @@ impl From<Refusal> for Error {
             Refusal::NoSuchObject => {
                 Self::NoSuchObject("no such item or collection exists".to_owned())
             }
+            Refusal::Limit(rule) => Self::limit(rule),
+            Refusal::Invalid(rule) => Self::invalid(rule),
+            Refusal::Storage(fault) => Self::storage(&fault.to_string()),
+            Refusal::Fault(reason) => Self::fault(reason),
         }
+    }
+}
+
+impl From<Failure> for Error {
+    fn from(failure: Failure) -> Self {
+        Refusal::from(failure).into()
     }
 }
 

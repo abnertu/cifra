@@ -12,6 +12,7 @@ from harness import (
     DEFAULT,
     DH,
     IS_LOCKED,
+    LIMITS_EXCEEDED,
     LOGIN,
     NO_SESSION,
     NO_SUCH_OBJECT,
@@ -29,7 +30,6 @@ from jeepney.bus_messages import message_bus
 
 PROPERTIES = "org.freedesktop.DBus.Properties"
 INVALID_ARGS = "org.freedesktop.DBus.Error.InvalidArgs"
-LIMITS_EXCEEDED = "org.freedesktop.DBus.Error.LimitsExceeded"
 # The draft names no error for a session or a prompt that ended.
 GONE = (
     NO_SESSION,
@@ -231,6 +231,35 @@ class CollectionTest(DaemonTest):
         with self.client.signals("Collection", "ItemDeleted") as deleted:
             self.client.item(item, "Delete")
             self.assertEqual(self.client.next_signal(deleted), (LOGIN, (item,)))
+
+
+class LimitsTest(DaemonTest):
+    """The limits of the store, which hold for a collection in memory too."""
+
+    def test_an_item_above_a_limit_is_refused(self) -> None:
+        for collection in (LOGIN, SESSION):
+            with self.subTest(collection):
+                self.assert_limits(collection)
+
+        with self.refused(LIMITS_EXCEEDED):
+            self.client.set(LOGIN, "Collection", "Label", ("s", "l" * 1025))
+
+    def test_the_memory_has_an_end(self) -> None:
+        session = self.client.open_session()
+        largest = bytes(1 << 20)
+        for collection in (LOGIN, SESSION):
+            with self.subTest(collection):
+                # The labels take a part of the 64 MiB, so secret 64 has no place.
+                items = [
+                    self.client.create(session, "label", {}, largest, collection=collection)
+                    for _ in range(63)
+                ]
+
+                with self.refused(LIMITS_EXCEEDED):
+                    self.client.create(session, "label", {}, largest, collection=collection)
+
+                self.client.item(items[0], "Delete")
+                self.client.create(session, "label", {}, largest, collection=collection)
 
 
 class ItemTest(DaemonTest):

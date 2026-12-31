@@ -1,8 +1,9 @@
 //! What the interfaces need from a store of items.
 
 use std::collections::HashMap;
+use std::{fmt, io};
 
-use cifra_crypto::SecretBytes;
+use cifra_store::{Failure, Meta, Secret};
 
 /// The lookup attributes of an item, by name.
 pub type Attributes = HashMap<String, String>;
@@ -14,6 +15,71 @@ pub enum Refusal {
     IsLocked,
     /// The keyring has no such item or collection.
     NoSuchObject,
+    /// The value or the collection would pass this limit.
+    Limit(&'static str),
+    /// The value breaks this rule.
+    Invalid(&'static str),
+    /// The disk or its files keep the operation from its end.
+    Storage(StorageFault),
+    /// The library or the system failed.
+    Fault(&'static str),
+}
+
+impl From<Failure> for Refusal {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Limit(rule) => Self::Limit(rule),
+            Failure::Invalid(rule) => Self::Invalid(rule),
+            Failure::Refused(_) => Self::Fault("a part of an item does not open"),
+            Failure::Fault(_) => Self::Fault("the cryptography or the memory failed"),
+        }
+    }
+}
+
+/// What the disk refused. The text is the one that a client gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageFault {
+    /// The disk is full, or the quota of the user is.
+    NoSpace,
+    /// The file system takes no write.
+    ReadOnly,
+    /// The disk reported an error.
+    InputOutput,
+    /// Another call of the system failed.
+    Other {
+        /// What the call was for.
+        step: &'static str,
+        /// The number of the error, when the system gave one.
+        code: Option<i32>,
+    },
+    /// Another program changed the files.
+    Changed,
+    /// The change is in place, and a power loss can take it back.
+    NotDurable,
+    /// A file has a fault, so the collection is not served.
+    Stopped,
+}
+
+impl fmt::Display for StorageFault {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::NoSpace => formatter.write_str("no space"),
+            Self::ReadOnly => formatter.write_str("read-only"),
+            Self::InputOutput => formatter.write_str("input/output"),
+            Self::Other { step, code: None } => write!(formatter, "cannot {step}"),
+            Self::Other {
+                step,
+                code: Some(code),
+            } => write!(
+                formatter,
+                "cannot {step}: {}",
+                io::Error::from_raw_os_error(code)
+            ),
+            Self::Changed => formatter.write_str("changed"),
+            Self::NotDurable => formatter.write_str("not durable"),
+            Self::Stopped => formatter.write_str("stopped: run cifra status"),
+        }
+    }
 }
 
 /// The place of an item. Both parts hold only the characters `A-Z`, `a-z`, `0-9` and `_`,
@@ -42,10 +108,8 @@ pub struct CollectionInfo {
 
 /// The parts of an item without its secret.
 pub struct ItemInfo {
-    /// The label that a program shows.
-    pub label: String,
-    /// The lookup attributes.
-    pub attributes: Attributes,
+    /// The label and the lookup attributes. Both are empty while the item hides them.
+    pub meta: Meta,
     /// Whether the collection of the item is locked.
     pub locked: bool,
     /// The time of the creation, in seconds since 1970.
@@ -54,21 +118,11 @@ pub struct ItemInfo {
     pub modified: u64,
 }
 
-/// A secret with the type that its client gave.
-pub struct Secret {
-    /// The secret itself.
-    pub value: SecretBytes,
-    /// The type of the content, such as `text/plain`.
-    pub content_type: String,
-}
-
 /// An item that a client stores.
 pub struct NewItem {
-    /// The label that a program shows.
-    pub label: String,
-    /// The lookup attributes.
-    pub attributes: Attributes,
-    /// The secret.
+    /// The label and the lookup attributes.
+    pub meta: Meta,
+    /// The secret with the type of its content.
     pub secret: Secret,
 }
 
@@ -82,6 +136,37 @@ pub enum Edit {
     Secret(Secret),
 }
 
+impl Edit {
+    /// The new label and attributes, or the new secret, of an item that has `old` now.
+    ///
+    /// # Errors
+    ///
+    /// `Refusal::Limit` and `Refusal::Invalid`.
+    pub fn apply(self, old: &Meta) -> Result<(Option<Meta>, Option<Secret>), Refusal> {
+        Ok(match self {
+            Self::Label(label) => (Some(Meta::new(&label, old.attributes())?), None),
+            Self::Attributes(attributes) => (Some(meta(old.label(), &attributes)?), None),
+            Self::Secret(secret) => (None, Some(secret)),
+        })
+    }
+}
+
+/// A label with attributes, inside the limits of the store.
+///
+/// # Errors
+///
+/// `Refusal::Limit` and `Refusal::Invalid`.
+pub fn meta(label: &str, attributes: &Attributes) -> Result<Meta, Refusal> {
+    Ok(Meta::new(label, pairs(attributes))?)
+}
+
+/// The names and the values of attributes.
+pub fn pairs(attributes: &Attributes) -> impl Iterator<Item = (&str, &str)> {
+    attributes
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+}
+
 /// The result of storing an item.
 pub enum Stored {
     /// The keyring has a new item.
@@ -91,6 +176,8 @@ pub enum Stored {
 }
 
 /// A store of collections and items.
+///
+/// Each change can also give `Refusal::Limit`, `Refusal::Invalid` or `Refusal::Storage`.
 ///
 /// One task owns it, so no operation runs beside another (ADR 0006). A panic in an
 /// operation ends the daemon.

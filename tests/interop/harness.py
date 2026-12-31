@@ -327,3 +327,51 @@ class DaemonTest(unittest.TestCase):
         """The daemon still runs and answers."""
         self.assertIsNone(self.daemon.poll(), "the daemon ended")
         self.connect().get(ROOT, "Service", "Collections")
+
+    def assert_limits(self, collection: str) -> None:
+        """The largest item fits, and one more byte or attribute changes nothing."""
+        client = self.client
+        session = client.open_session()
+        largest = bytes(1 << 20)
+        attributes = {f"name {number}": "value" for number in range(64)}
+
+        item = client.create(session, "l" * 1024, attributes, largest, collection=collection)
+
+        def content() -> tuple[Any, ...]:
+            return (
+                client.get(collection, "Collection", "Items"),
+                client.get(item, "Item", "Label"),
+                client.get(item, "Item", "Attributes"),
+                client.read(session, item) == largest,
+            )
+
+        before = content()
+        self.assertEqual(before[1:], (("s", "l" * 1024), ("a{ss}", attributes), True))
+
+        for label, pairs, value, content_type in (
+            ("l" * 1025, {}, b"", ""),
+            ("", attributes | {"one": "more"}, b"", ""),
+            ("", {"n" * 257: ""}, b"", ""),
+            ("", {"": "v" * 4097}, b"", ""),
+            ("", {}, largest + b"1", ""),
+            ("", {}, b"", "t" * 256),
+        ):
+            secret = session.seal(value, content_type)
+            properties = {
+                f"{SECRET}.Item.Label": ("s", label),
+                f"{SECRET}.Item.Attributes": ("a{ss}", pairs),
+            }
+            with self.refused(LIMITS_EXCEEDED):
+                client.collection(
+                    collection, "CreateItem", "a{sv}(oayays)b", properties, secret, False
+                )
+
+            with self.refused(LIMITS_EXCEEDED):
+                if label:
+                    client.set(item, "Item", "Label", ("s", label))
+                elif pairs:
+                    client.set(item, "Item", "Attributes", ("a{ss}", pairs))
+                else:
+                    client.item(item, "SetSecret", "(oayays)", secret)
+
+            self.assertEqual(content(), before)
