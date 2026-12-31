@@ -25,8 +25,9 @@ const BLOCK: usize = 16;
 pub enum Error {
     /// The client sent a public key or a secret that the algorithm does not accept.
     ///
-    /// One error covers each fault. A client that learns which part failed can
-    /// decrypt a captured secret by trial.
+    /// One error covers each fault, with no detail. It still shows a wrong padding, so
+    /// whoever may call `open` can decrypt a captured secret by trial. Let only the client
+    /// of the session do that, because it has the key.
     Invalid,
     /// The system gave no random bytes.
     NoRandom,

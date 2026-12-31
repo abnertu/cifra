@@ -31,7 +31,7 @@ With small numbers, `p = 23` and `g = 2`, the client picks `a = 6` and the daemo
 | Client | `2^6 mod 23 = 18` | `6^6 mod 23 = 12` |
 | Daemon | `2^9 mod 23 = 6` | `18^9 mod 23 = 12` |
 
-A reader of the bus sees 18 and 6. To get 12, the reader must find `a` or `b`. With 23 this takes a moment. Nobody has published a way to do it for the prime of the draft.
+A reader of the bus sees 18 and 6. No published way gets 12 without finding `a` or `b`. With 23 this takes a moment. Nobody has published a way to do it for the prime of the draft.
 
 A prime of 1024 bits is too short for a new design, because a large organization may be able to break it. The draft offers no other group.
 
@@ -86,7 +86,7 @@ The daemon offers both algorithms, because a client may know only one. `secret-t
 Two rules in the code are worth a look:
 
 - [`group.rs`](../../crates/transport/src/group.rs) refuses the public keys 0, 1 and `p - 1`. Their shared number is easy to guess.
-- [`lib.rs`](../../crates/transport/src/lib.rs) gives one error for each fault of a secret. An error that names the padding helps an attacker to decrypt a secret by trial.
+- [`lib.rs`](../../crates/transport/src/lib.rs) gives one error for each fault of a secret, with no detail. The error still shows that the padding is wrong. This helps no attacker, because the daemon accepts a secret only from the client that opened the session. That client has the key already.
 
 ## Exercises
 

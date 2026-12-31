@@ -22,3 +22,4 @@ This document states what the finished daemon protects and what it does not. The
 - A file shows the item IDs, the times and a salted hash of each attribute pair. A list of likely attributes can match those hashes.
 - A person who can write the directory can put an older file back.
 - A password that `passwd` rejected can open a copy of the key file. Its key slot stays until the next unlock of the lock screen.
+- A password change keeps the master key. An old copy of the key file, with the old password, opens later collection files too. After a leak of both, change the secrets at their services.
