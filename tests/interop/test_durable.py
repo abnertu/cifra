@@ -10,6 +10,7 @@ import select
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -30,6 +31,7 @@ from harness import (
     PROPERTIES,
     ROOT,
     SECRET,
+    SERVICE,
     SESSION,
     STORAGE,
     Client,
@@ -691,6 +693,88 @@ class StatusTest(DurableTest):
             "keys.copy: same\n"
             "login.collection: whole (generation 2, 13 items)\n",
         )
+
+
+class SoakIsolationTest(DaemonTest):
+    """The kill loop never calls a bus that can belong to somebody else."""
+
+    soak = Path(__file__).resolve().parents[2] / "scripts" / "soak.py"
+
+    def setUp(self) -> None:
+        self.start_bus()
+
+    @contextmanager
+    def watched(self, address: str) -> Iterator[list[str]]:
+        """Collect each message on this bus but those of the monitor and of this test."""
+        messages: list[str] = []
+        monitor = subprocess.Popen(
+            ["dbus-monitor", "--address", address, "--profile"],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        assert monitor.stdout
+        with monitor.stdout:
+            # The first signals tell that the monitor lost its own name.
+            while "NameLost" not in monitor.stdout.readline():
+                pass
+
+            yield messages
+            # This call is the end of the block for the monitor.
+            Client(address).close()
+            subprocess.run(["dbus-send", f"--bus={address}", "/", "end.of.the.Block"], check=True)
+            for line in monitor.stdout:
+                if "end.of.the" in line:
+                    break
+
+                messages.append(line)
+
+            monitor.terminate()
+
+        monitor.wait()
+
+    def run_soak(self, *options: str) -> subprocess.CompletedProcess[str]:
+        """Run the driver for one round."""
+        root = self.home / "root"
+        root.mkdir()
+
+        return run(
+            sys.executable,
+            "-B",
+            str(self.soak),
+            "run",
+            "--root",
+            str(root),
+            "--seconds",
+            "0.1",
+            *options,
+        )
+
+    def assert_refused(self, address: str) -> None:
+        """The driver ends with status 4 and sends the service no call."""
+        with self.watched(address) as messages:
+            result = self.run_soak("--bus", address)
+
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([line for line in messages if SERVICE in line], [])
+
+    def test_the_bus_of_a_login_session(self) -> None:
+        runtime = self.home / "run" / "user" / str(os.getuid())
+        runtime.mkdir(mode=0o700, parents=True)
+        os.environ["XDG_RUNTIME_DIR"] = str(runtime)
+        self.assert_refused(self.launch_bus(runtime / "bus"))
+
+    def test_a_bus_with_another_keyring(self) -> None:
+        self.daemon = self.start_daemon()
+        self.wait_for_name()
+        self.assert_refused(os.environ["DBUS_SESSION_BUS_ADDRESS"])
+
+    def test_no_child_gets_the_bus_of_the_environment(self) -> None:
+        with self.watched(os.environ["DBUS_SESSION_BUS_ADDRESS"]) as messages:
+            result = self.run_soak()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The two clients of `watched` are the only ones.
+        self.assertEqual(sum("\tHello" in line for line in messages), 2, messages)
 
 
 if __name__ == "__main__":

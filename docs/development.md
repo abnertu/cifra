@@ -5,10 +5,26 @@
 - `just check` runs each check in the Nix sandbox. CI runs the same command.
 - `just advisories` compares the dependencies with the known faults of RustSec. A workflow runs it each day.
 - `just interop NAME` runs one file of `tests/interop/` against a debug build.
+- `just soak ROOT` kills the daemon in a write loop below the directory `ROOT`.
 - `just lab` opens a shell for the exercises of [`docs/learn/`](learn/). `just lab --check` runs each exercise.
 - `just fuzz TARGET` runs one target of `fuzz/fuzz_targets/` until a finding. `just check` runs each target for 60 seconds.
 - `just docs` generates `docs/reference/` from the daemon.
 - `just fmt` formats each file. Run it in `nix develop`, or run `nix fmt`.
+
+## The kill loop
+
+`scripts/soak.py` starts a daemon, changes synthetic items with two clients, kills the daemon and compares its store with a ledger. The check `kill-loop` runs it for 60 seconds.
+
+- Give a root on a disk for a long run. `/tmp` can be in memory.
+- After a failure, the message names the seed, the round and the directory. The directory stays, and holds synthetic items only.
+- A seed repeats the choices of the clients, and not the exact moment of a kill.
+- A kill keeps the page cache, so this loop does not see a missing `fsync`. The tests in `crates/store/tests/faults.rs` see one.
+
+Keep these rules when you change the driver:
+
+- Build the environment of each child from nothing. An inherited one can hold the address of the login bus.
+- Compare the bus with the login bus, and the owner of the name with the own daemon, before the first call.
+- End with status 4 when one of them differs.
 
 ## Add a language or a tool
 

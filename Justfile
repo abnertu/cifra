@@ -11,7 +11,7 @@ check:
 # Format each file and apply the safe lint fixes. Run it in `nix develop`, or run `nix fmt`.
 fmt:
     cargo fmt --all
-    python3 scripts/blank-lines.py --fix docs/learn/examples scripts/lab.py scripts/reference.py tests
+    python3 scripts/blank-lines.py --fix docs/learn/examples scripts/lab.py scripts/reference.py scripts/soak.py tests
     ruff check --fix --exit-zero .
     ruff format .
     nixfmt flake.nix
@@ -40,6 +40,13 @@ interop name *options:
         TEST_CIFRA="{{ justfile_directory() }}/target/debug/cifra" \
         TEST_SYNTHETIC="{{ justfile_directory() }}/target/debug/examples/synthetic" \
         python3 -B tests/interop/test_{{ name }}.py {{ options }}
+
+# Kill the daemon in a write loop and compare its store with a ledger, such as `just soak ~/.cache/soak --seconds 600`. The root must exist. Run it in `nix develop`.
+soak root *options:
+    cargo build --release
+    TEST_CIFRAD="{{ justfile_directory() }}/target/release/cifrad" \
+        TEST_CIFRA="{{ justfile_directory() }}/target/release/cifra" \
+        python3 -B scripts/soak.py run --root {{ root }} {{ options }}
 
 # Run one fuzz target until a finding or Ctrl-C, such as `just fuzz transfer -max_total_time=60`. Run it in `nix develop`.
 fuzz name *options:

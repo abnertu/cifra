@@ -111,8 +111,8 @@ def session_key(shared: int) -> bytes:
 class Client:
     """One connection to the bus."""
 
-    def __init__(self) -> None:
-        self.connection: DBusConnection = open_dbus_connection("SESSION")
+    def __init__(self, bus: str = "SESSION") -> None:
+        self.connection: DBusConnection = open_dbus_connection(bus)
 
     def close(self) -> None:
         """Leave the bus."""

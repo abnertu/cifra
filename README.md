@@ -4,7 +4,7 @@ A Secret Service provider for Linux desktop sessions without a desktop environme
 
 [![Validate](https://github.com/abnertu/cifra/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/abnertu/cifra/actions/workflows/validate.yml?query=branch%3Amain)
 
-**Not usable yet.** The daemon keeps its items in memory only, and no part of the code has an independent audit. It refuses the usual bus of a login session, `$XDG_RUNTIME_DIR/bus`. It does not know a login bus at another place, such as that of `dbus-launch`. The command `cifra` makes an encrypted store and checks it, but the daemon does not use that store yet. Keep your secrets in [gnome-keyring](https://gitlab.gnome.org/GNOME/gnome-keyring) or [oo7](https://github.com/linux-credentials/oo7).
+**Not usable yet.** The daemon keeps one copy of its store and has no recovery yet, and no part of the code has an independent audit. It refuses the usual bus of a login session, `$XDG_RUNTIME_DIR/bus`. It does not know a login bus at another place, such as that of `dbus-launch`. Keep your secrets in [gnome-keyring](https://gitlab.gnome.org/GNOME/gnome-keyring) or [oo7](https://github.com/linux-credentials/oo7).
 
 ## Goal
 
@@ -28,7 +28,7 @@ The build puts `cifrad` and `cifra` into `result/bin` and installs nothing. With
 
 ## Usage
 
-Use synthetic secrets only. The daemon loses each item when it ends.
+Use synthetic secrets only.
 
 1. Open a shell with the client programs, and in it a shell with a private bus:
 
@@ -37,28 +37,51 @@ Use synthetic secrets only. The daemon loses each item when it ends.
    dbus-run-session --config-file=tests/interop/bus.conf bash
    ```
 
-2. Start the daemon on that bus:
+2. Point the programs to a temporary directory:
 
    ```bash
-   result/bin/cifrad --ephemeral &
+   demo=$(mktemp -d)
+   mkdir -m 700 "$demo/runtime"
+   export HOME="$demo" XDG_DATA_HOME="$demo/data" XDG_RUNTIME_DIR="$demo/runtime"
    ```
 
-3. Store an item, and read it back:
+3. Make a store with a synthetic password, and start the daemon on it:
+
+   ```bash
+   result/bin/cifra init
+   result/bin/cifrad &
+   ```
+
+4. Open the keyring with the same password:
+
+   ```bash
+   result/bin/cifra unlock
+   ```
+
+5. Store an item, and read it back:
 
    ```bash
    printf synthetic | secret-tool store --label=Example service example
    secret-tool lookup service example
    ```
 
-4. Leave the shell. This ends the bus and the daemon:
+6. Print the state of the daemon and of its store:
+
+   ```bash
+   result/bin/cifra status
+   ```
+
+7. Leave the shell. This ends the bus and the daemon:
 
    ```bash
    exit
    ```
 
+`cifra lock` locks the keyring. A new start of the daemon also begins locked. `cifrad --ephemeral` keeps each item in memory only, and needs no store.
+
 The [reference](docs/reference/) lists each option and each member of the D-Bus interfaces.
 
-The private bus starts no other program, so these commands cannot reach your keyring. The checks also run Git, Python `secretstorage` and `busctl` against the daemon.
+The private bus starts no other program, so these commands cannot reach your keyring. The checks also run Git, Python `secretstorage` and `busctl` against the daemon. [Durability](docs/durability.md) says what survives a crash, and what does not.
 
 ## License
 

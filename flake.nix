@@ -54,6 +54,19 @@
         pkgs.systemd
       ];
 
+      # The tests of the daemon and the kill loop. A change to a document then runs none of them.
+      testSource =
+        let
+          inherit (nixpkgs.lib) fileset;
+        in
+        fileset.toSource {
+          root = ./.;
+          fileset = fileset.unions [
+            ./scripts/soak.py
+            ./tests/interop
+          ];
+        };
+
       # A change to a document then builds no crate.
       rustSource =
         let
@@ -127,6 +140,22 @@
               }
               ''
                 python -B ${./tests/interop}/test_${builtins.replaceStrings [ "-" ] [ "_" ] name}.py --verbose
+                touch "$out"
+              '';
+
+          # Run a script against the daemon on a store, with `cifra` beside it.
+          durableTest =
+            name: script:
+            pkgs.runCommand "cifra-${name}"
+              {
+                nativeBuildInputs = interopTools pkgs;
+                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
+                TEST_CIFRAD = "${cifra}/bin/cifrad";
+                TEST_CIFRA = "${cifra}/bin/cifra";
+                TEST_SYNTHETIC = "${synthetic}/bin/synthetic";
+              }
+              ''
+                ${script}
                 touch "$out"
               '';
         in
@@ -210,7 +239,7 @@
           clients = interop "clients";
           conformance = interop "conformance";
           # The race needs a second core, and the builders of Nix have it.
-          first-call = interop "first-call";
+          first-call = durableTest "first-call" "python -B ${testSource}/tests/interop/test_first_call.py --verbose";
 
           # The second reader of the store format, against the example files and against the files
           # that `cifra` writes.
@@ -227,19 +256,14 @@
               '';
 
           # The daemon on a store of its own, with `cifra` beside it.
-          durable =
-            pkgs.runCommand "cifra-durable"
-              {
-                nativeBuildInputs = interopTools pkgs;
-                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
-                TEST_CIFRAD = "${cifra}/bin/cifrad";
-                TEST_CIFRA = "${cifra}/bin/cifra";
-                TEST_SYNTHETIC = "${synthetic}/bin/synthetic";
-              }
-              ''
-                timeout 600 python -B ${./tests/interop}/test_durable.py --verbose
-                touch "$out"
-              '';
+          durable = durableTest "durable" "timeout 600 python -B ${testSource}/tests/interop/test_durable.py --verbose";
+
+          # Kills in the middle of writes. A kill keeps the page cache, so the tests of the store hold
+          # the order of the syncs.
+          kill-loop = durableTest "kill-loop" ''
+            timeout 180 python -B ${testSource}/scripts/soak.py run --root "$TMPDIR" --seconds 60 \
+              --least-rounds 20 --least-torn 5
+          '';
 
           # The committed references are those of the daemon.
           docs-reference =
@@ -279,7 +303,7 @@
           source-format = sourceCheck "source-format" "A file is not formatted. Run `just fmt`." ''
             cargo fmt --all --check
             ruff format --no-cache --check .
-            python scripts/blank-lines.py docs/learn/examples scripts/lab.py scripts/reference.py tests
+            python scripts/blank-lines.py docs/learn/examples scripts/lab.py scripts/reference.py scripts/soak.py tests
             nixfmt --check flake.nix
             rumdl fmt --no-cache --check .
             yamlfmt -lint .github .yamlfmt .yamllint.yml
