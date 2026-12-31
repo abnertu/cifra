@@ -748,6 +748,29 @@ impl Held {
         applied
     }
 
+    /// Bring back the file of a collection that the disk lost, before the memory goes. This writes
+    /// nothing while the file is the one of the last read or write.
+    ///
+    /// Returns the result of the last sync, or `None` without a write.
+    ///
+    /// # Errors
+    ///
+    /// The disk does not have the state of the memory then. `Error::Changed` for files that
+    /// another program can have put there, which stay. Each error of a read or a write.
+    pub fn save(
+        &self,
+        collection: &mut Collection,
+    ) -> Result<Option<Result<(), io::Error>>, Error> {
+        let file = format!("{}{SUFFIX}", collection.name());
+        self.require_place()?;
+        if !self.is_lost(&file, collection)? {
+            return Ok(None);
+        }
+
+        // This compares the files again, as before each write.
+        self.write(collection).map(|(_, durable)| Some(durable))
+    }
+
     /// Write a collection with the changes that it has in memory. This raises its generation.
     ///
     /// # Errors

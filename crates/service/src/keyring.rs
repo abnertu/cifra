@@ -283,6 +283,9 @@ pub trait Keyring: Send + 'static {
 
     /// Lock a collection, unless it is one that stays open. Return whether it is locked now.
     ///
+    /// A keyring with a store first brings back a file that the disk lost. A fault of that write
+    /// stops no lock.
+    ///
     /// # Errors
     ///
     /// `Refusal::NoSuchObject`.

@@ -97,6 +97,20 @@ impl Control {
         self.owner.send(crate::owner::Owned::lock_all).await
     }
 
+    /// Lock each collection before the daemon ends, because the memory can hold the only good
+    /// copy of a file. A keyring that never started has nothing to lock.
+    pub async fn close(&self) {
+        let is_waiting = self
+            .gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
+        if !is_waiting {
+            // Without its task, the keyring is gone already.
+            let _ = self.lock_all().await;
+        }
+    }
+
     /// The state of the store. `None` for a keyring without one.
     ///
     /// # Errors

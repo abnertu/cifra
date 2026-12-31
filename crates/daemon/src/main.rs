@@ -141,19 +141,22 @@ async fn run(options: &Options) -> Result<(), Failure> {
             control.start(MemoryKeyring::new());
             std::future::pending().await
         } else {
-            serve_store(control).await
+            serve_store(control.clone()).await
         }
     };
 
     // The end of the bus also ends a task, so the order names the right reason.
-    tokio::select! {
+    let result = tokio::select! {
         biased;
         _ = terminate.recv() => Ok(()),
         _ = interrupt.recv() => Ok(()),
         () = connection.closed() => Err(Failure::Fault("the bus ended".to_owned())),
         () = tasks.ended() => Err(Failure::Fault("a task of the service ended".to_owned())),
         result = socket => result,
-    }
+    };
+    control.close().await;
+
+    result
 }
 
 /// Hold the store and the control socket, give the keyring to its task, and serve the socket.

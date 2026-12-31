@@ -4,10 +4,12 @@ docs/durability.md and docs/control-socket.md hold the rules. Each test runs the
 real daemon and the real `cifra` with a store and a bus of its own.
 """
 
+import mmap
 import os
 import resource
 import select
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -39,6 +41,7 @@ from harness import (
     RemoteError,
     Session,
 )
+from jeepney import DBusAddress, new_method_call
 
 NONE = "/"
 SEARCH = {"application": "cifra"}
@@ -491,6 +494,125 @@ class ControlTest(DurableTest):
         self.assertEqual((self.runtime_directory / "control").stat().st_mode & 0o777, 0o600)
 
 
+class LostFileTest(DurableTest):
+    """The keys go with `cifra lock`. Before that, the memory can hold the only good copy."""
+
+    def drop_keys(self) -> None:
+        """Make the daemon drop its keys."""
+        self.cifra("lock")
+
+    def assert_dropped(self, unsaved: str) -> None:
+        """The keys are gone, and the daemon says whether a change can be lost."""
+        log = self.log.read_text()
+        self.assertEqual("changes can be lost" in log, unsaved != "no", log)
+        if self.daemon.poll() is None:
+            self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", True))
+            self.assertEqual(self.locked_memory(), self.memory)
+            self.assertEqual(self.report(status=6)["unsaved"], unsaved)
+
+    def open(self) -> str:
+        """Open the keyring and store one item."""
+        self.memory = self.locked_memory()
+        self.unlock()
+
+        return self.client.create(
+            self.client.open_session(), "last", {"name": "last"}, b"synthetic-last"
+        )
+
+    def assert_whole(self, count: int) -> None:
+        """The disk has each item again."""
+        self.assertEqual(len(self.read_login().items), count)
+        self.kill()
+        self.cifra("verify", text=PASSWORD + b"\n")
+
+    def test_a_missing_file_comes_back(self) -> None:
+        item = self.open()
+        (self.store / "login.collection").unlink()
+        self.drop_keys()
+        self.assert_dropped("no")
+        self.assert_whole(14)
+        self.start()
+        self.unlock()
+        self.assertEqual(self.client.read(self.client.open_session(), item), b"synthetic-last")
+
+    def test_a_decayed_file_comes_back(self) -> None:
+        self.memory = self.locked_memory()
+        with (
+            (self.store / "login.collection").open("r+b") as file,
+            mmap.mmap(file.fileno(), 0) as page,
+        ):
+            # The first write through a mapping sets the time of the file, and the next one does
+            # not. So the unlock sees the file after the first one, as with a block that decays.
+            page[-1] = page[-1]
+            self.unlock()
+            before = os.stat(file.fileno())
+            page[-1] ^= 1
+            after = os.stat(file.fileno())
+            self.assertEqual(before.st_ctime_ns, after.st_ctime_ns)
+            self.drop_keys()
+
+        self.assert_dropped("no")
+        self.assert_whole(13)
+
+    def test_a_failed_write_stops_no_lock(self) -> None:
+        self.open()
+        (self.store / "login.collection").unlink()
+        self.store.chmod(0o500)
+        self.addCleanup(self.store.chmod, 0o700)
+        self.drop_keys()
+        self.assert_dropped("yes (cannot make the new file: Permission denied (os error 13))")
+        self.assertEqual(sorted(self.snapshot()), ["keys", "keys.copy"])
+
+    def test_a_newer_file_stays(self) -> None:
+        path = self.store / "login.collection"
+        old = path.read_bytes()
+        self.open()
+        self.open()
+        newer = path.read_bytes()
+        self.kill()
+        path.write_bytes(old)
+        self.start()
+        self.open()
+        path.write_bytes(newer)
+        self.drop_keys()
+        self.assert_dropped("yes (changed)")
+        self.assertEqual(path.read_bytes(), newer)
+
+
+class LostFileServiceLockTest(LostFileTest):
+    """The same with a lock by a client of the bus."""
+
+    def drop_keys(self) -> None:
+        self.client.service("Lock", "ao", [LOGIN])
+
+
+class LostFileTerminateTest(LostFileTest):
+    """The same with the signal of a logout."""
+
+    def drop_keys(self) -> None:
+        self.daemon.terminate()
+        self.assertEqual(self.daemon.wait(10), 0)
+
+
+class LostFileBusEndTest(LostFileTest):
+    """The same with a bus that ends before the daemon gets a signal."""
+
+    def drop_keys(self) -> None:
+        bus = "org.freedesktop.DBus"
+        address = DBusAddress("/org/freedesktop/DBus", bus, bus)
+        query = new_method_call(address, "GetConnectionUnixProcessID", "s", (bus,))
+        reply = self.client.connection.send_and_get_reply(query, timeout=5)
+        os.kill(reply.body[0], signal.SIGTERM)
+        self.assertEqual(self.daemon.wait(10), 1)
+
+    def test_a_missing_file_comes_back(self) -> None:
+        self.open()
+        (self.store / "login.collection").unlink()
+        self.drop_keys()
+        self.assert_dropped("no")
+        self.assert_whole(14)
+
+
 class SilentDaemonTest(DaemonTest):
     """`cifra` ends when the daemon does not answer."""
 
@@ -606,6 +728,7 @@ class StatusTest(DurableTest):
                 "login.collection",
                 "last write",
                 "healed",
+                "unsaved",
                 "last unlock",
                 "attention",
             ],
@@ -625,6 +748,7 @@ class StatusTest(DurableTest):
             "login.collection": "locked (generation 2, 13 items)",
             "last write": "none",
             "healed": "no",
+            "unsaved": "no",
             "last unlock": "none",
             "attention": "0",
         }

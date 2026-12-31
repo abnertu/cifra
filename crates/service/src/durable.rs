@@ -1,5 +1,6 @@
 //! A keyring whose collection `login` lives in the encrypted store.
 
+use std::io::{self, Write};
 use std::{fmt, mem};
 
 use cifra_control::{Code, Report};
@@ -30,6 +31,8 @@ pub struct DurableKeyring {
     last_write: Option<Result<(), StorageFault>>,
     /// Whether a change brought back a file that the disk lost.
     healed: bool,
+    /// Why a lock dropped a state that the disk does not have. It stays until the daemon ends.
+    unsaved: Option<StorageFault>,
 }
 
 /// The state of the collection `login`.
@@ -177,6 +180,7 @@ impl DurableKeyring {
             session: MemoryKeyring::session(),
             last_write: None,
             healed: false,
+            unsaved: None,
         }
     }
 
@@ -204,6 +208,38 @@ impl DurableKeyring {
             value: applied.id,
             durable: applied.durable.is_ok(),
         })
+    }
+
+    /// Bring back a lost file before the memory goes. A fault stops no lock, so it goes to the
+    /// log and to the report.
+    fn save(&mut self) {
+        let Login::Open(open) = &mut self.login else {
+            return;
+        };
+        let fault = match self.store.save(open).map_err(Refusal::from) {
+            Ok(None) => return,
+            Ok(Some(durable)) => {
+                self.healed = true;
+                let result = durable.map_err(|_| StorageFault::NotDurable);
+                self.last_write = Some(result);
+
+                result.err()
+            }
+            Err(Refusal::Storage(fault)) => Some(fault),
+            Err(_) => Some(StorageFault::Other {
+                step: "write the collection",
+                code: None,
+            }),
+        };
+        if let Some(fault) = fault {
+            self.unsaved = Some(fault);
+            // `eprintln` would panic without a reader, and the lock would not come.
+            let _ = writeln!(
+                io::stderr(),
+                "cifrad: {FILE} does not have the state of the memory at a lock ({fault}): \
+                 changes can be lost"
+            );
+        }
     }
 
     /// Read the collection with an open key file.
@@ -326,6 +362,7 @@ impl Keyring for DurableKeyring {
         }
 
         self.ready()?;
+        self.save();
         self.login = match mem::replace(&mut self.login, Login::NoStore) {
             Login::Open(open) => Login::Locked(open.lock()),
             other => other,
@@ -445,6 +482,10 @@ impl Keyring for DurableKeyring {
             if self.healed { "yes" } else { "no" },
             self.healed,
         );
+        match &self.unsaved {
+            None => lines.add("unsaved", "no", false),
+            Some(fault) => lines.add("unsaved", format!("yes ({fault})"), true),
+        }
 
         Some(StoreReport { has_store, lines })
     }

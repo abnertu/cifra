@@ -44,7 +44,7 @@ The password goes from guarded memory to the socket, and from the socket to guar
 
 - **`unlock`** computes the password hash beside the other work of the daemon. One unlock runs at a time.
 - An unlock of an open keyring checks the password and changes nothing. The collection in memory can be better than a decayed file.
-- **`lock`** drops the keys and answers 0, also when the keyring was locked.
+- **`lock`** drops the keys and answers 0, also when the keyring was locked. A file that the lock could not save shows in `status`.
 - **`status`** answers while a password hash runs.
 
 ## Report
@@ -61,6 +61,7 @@ keys.copy: same | differs | refused (<reason>) | missing
 <name>.collection: locked | open | stopped (<reason>) | not served
 last write: none | ok | failed (<kind>) | not durable
 healed: no | yes
+unsaved: no | yes (<kind>)
 last unlock: none | ok | wrong password | refused | resources | failed
 attention: <count>
 ```
@@ -72,6 +73,7 @@ attention: <count>
   - A stopped collection.
   - A last write that is not `none` or `ok`.
   - `healed: yes`.
+  - `unsaved: yes`. A lock dropped changes that the disk does not have ([Durability](durability.md#before-the-memory-goes)).
 - A data directory without a store has no lines for its files.
 
 Without a daemon, `cifra status` prints `daemon: not running` and the state of each file.

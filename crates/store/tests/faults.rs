@@ -640,6 +640,13 @@ mod tests {
                 }
 
                 let there = directory.files();
+                // Before a lock, files that are back need no write.
+                if !is_back && name != "no key file" && name != "another password" {
+                    let saved = store.save(&mut login);
+                    assert!(matches!(saved, Err(Error::Changed)), "{name}: {saved:?}");
+                    assert!(directory.files() == there, "{name}");
+                }
+
                 let result = apply(&store, &mut login, met.change);
                 assert!(matches!(result, Err(Error::Changed)), "{name}: {result:?}");
                 assert!(content(&login) == met.before, "{name}");
@@ -689,6 +696,22 @@ mod tests {
                 read_login(&directory.files(), &met.unlocked) == met.after,
                 "{name}"
             );
+
+            // The same before a lock, where no change comes with the write.
+            let (directory, store, mut login) = met.run(event);
+            let there = directory.files();
+            let saved = store
+                .save(&mut login)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(
+                saved.map(|synced| synced.is_ok()),
+                is_healed.then_some(true)
+            );
+            assert!(is_healed || directory.files() == there, "{name}");
+            assert!(
+                read_login(&directory.files(), &met.unlocked) == met.before,
+                "{name}"
+            );
         }
     }
 
@@ -709,6 +732,7 @@ mod tests {
             result => panic!("{result:?}"),
         };
         // Nothing tells whose file it is, so nothing writes over it.
+        assert!(step(store.save(&mut login).map(drop)).contains("read"));
         assert!(step(apply(&store, &mut login, met.change)).contains("read"));
         assert!(directory.files() == there);
 

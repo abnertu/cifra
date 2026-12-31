@@ -12,7 +12,7 @@ The libraries read more than the draft promises. `secretstorage` reads the label
 
 ### Locked means no key and no opened text
 
-A lock drops the keys and the sealed parts. The daemon keeps only what the file shows without a password. A lock and a new start give the same state.
+A lock drops the keys and the sealed parts. The daemon keeps only what the file shows without a password. A lock and a new start give the same state. Before the drop, the daemon brings back a file that the disk lost ([Durability](../durability.md#before-the-memory-goes)). A fault of that write stops no lock, because a person who locks expects the keys to be gone.
 
 ### An empty label and no attributes
 

@@ -45,6 +45,18 @@ The current file decides between four ways:
 - `changed` protects what a person put there, such as a restored file or a file of a later version. A broken file with another stamp can be a copy that still runs.
 - After `changed`, the daemon refuses each later change. A lock and an unlock, or a restart, read the file again. Each read still comes from the memory.
 
+### Before the memory goes
+
+A lock drops the memory, and the memory can hold the only good state. So the daemon compares the file with the memory before each lock. It does the same before it ends by `SIGTERM`, by `SIGINT` or with its bus.
+
+- The file is the one of the last read or write: the daemon writes nothing.
+- [The table](#the-files-on-the-disk) gives a heal: the daemon writes the state of the memory, and then locks. This also raises the generation.
+- Each other case, and a write that fails: the daemon locks all the same. A file that a program put there stays.
+
+In the last case, changes can be lost. The daemon prints one line to its log. `cifra status` shows `unsaved: yes` with the kind of the fault until the daemon ends.
+
+`SIGKILL` and a power loss skip this step. A file that was lost before them stays lost.
+
 ### When a step fails
 
 - **A failure before the rename is complete** leaves the old state in memory and on the disk. The client gets an error, and no signal goes out.
