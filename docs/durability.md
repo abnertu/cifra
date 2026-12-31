@@ -52,10 +52,13 @@ A lock drops the memory, and the memory can hold the only good state. So the dae
 - The file is the one of the last read or write: the daemon writes nothing.
 - [The table](#the-files-on-the-disk) gives a heal: the daemon writes the state of the memory, and then locks. This also raises the generation.
 - Each other case, and a write that fails: the daemon locks all the same. A file that a program put there stays.
+- Both key files are missing or broken, or a reader would choose another one: the daemon writes nothing and locks. No password then opens the collection again, and no command brings the key file back yet.
 
-In the last case, changes can be lost. The daemon prints one line to its log. `cifra status` shows `unsaved: yes` with the kind of the fault until the daemon ends.
+In the last two cases, changes can be lost. The daemon prints one line to its log. `cifra status` shows `unsaved: yes` with the kind of the fault until the daemon ends.
 
 `SIGKILL` and a power loss skip this step. A file that was lost before them stays lost.
+
+On a disk that hangs, a stop waits for the disk too, because one thread does all the work. Only `SIGKILL` ends the daemon then. The files stay whole, as after each kill.
 
 ### When a step fails
 

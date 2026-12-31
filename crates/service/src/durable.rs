@@ -149,6 +149,8 @@ impl From<Error> for Refusal {
             Error::Invalid(rule) => return Self::Invalid(rule),
             Error::Fault(_) => return Self::Fault("the cryptography or the memory failed"),
             Error::Changed => StorageFault::Changed,
+            Error::NoKeyFile => StorageFault::NoKeyFile,
+            Error::Refused { file, .. } if file == "keys" => StorageFault::NoKeyFile,
             Error::NotDurable(_) => StorageFault::NotDurable,
             Error::Io { step, error } => match error.raw_os_error().map(Errno::from_raw_os_error) {
                 Some(Errno::NOSPC | Errno::DQUOT) => StorageFault::NoSpace,

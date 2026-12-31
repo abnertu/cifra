@@ -563,6 +563,16 @@ class LostFileTest(DurableTest):
         self.assert_dropped("yes (cannot make the new file: Permission denied (os error 13))")
         self.assertEqual(sorted(self.snapshot()), ["keys", "keys.copy"])
 
+    def test_a_lost_key_file_is_no_secret(self) -> None:
+        # The collection is whole, and no password opens it any more.
+        self.open()
+        (self.store / "keys").unlink()
+        (self.store / "keys.copy").write_bytes(b"decayed")
+        before = self.snapshot()
+        self.drop_keys()
+        self.assert_dropped("yes (no key file)")
+        self.assertEqual(self.snapshot(), before)
+
     def test_a_newer_file_stays(self) -> None:
         path = self.store / "login.collection"
         old = path.read_bytes()

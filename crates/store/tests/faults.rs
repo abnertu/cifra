@@ -641,9 +641,12 @@ mod tests {
 
                 let there = directory.files();
                 // Before a lock, files that are back need no write.
-                if !is_back && name != "no key file" && name != "another password" {
+                if !is_back {
                     let saved = store.save(&mut login);
-                    assert!(matches!(saved, Err(Error::Changed)), "{name}: {saved:?}");
+                    assert!(
+                        matches!(saved, Err(Error::Changed | Error::NoKeyFile)),
+                        "{name}: {saved:?}"
+                    );
                     assert!(directory.files() == there, "{name}");
                 }
 

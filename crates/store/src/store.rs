@@ -756,13 +756,20 @@ impl Held {
     /// # Errors
     ///
     /// The disk does not have the state of the memory then. `Error::Changed` for files that
-    /// another program can have put there, which stay. Each error of a read or a write.
+    /// another program can have put there, which stay. `Error::NoKeyFile`, or `Error::Refused`
+    /// for `keys`, when no key file is usable: no password then opens the collection again. Each
+    /// error of a read or a write.
     pub fn save(
         &self,
         collection: &mut Collection,
     ) -> Result<Option<Result<(), io::Error>>, Error> {
         let file = format!("{}{SUFFIX}", collection.name());
         self.require_place()?;
+        self.read_pair()?.choose()?;
+        if let Some(keys) = collection.source().and_then(|source| source.keys.as_ref()) {
+            self.require_key_file(keys)?;
+        }
+
         if !self.is_lost(&file, collection)? {
             return Ok(None);
         }

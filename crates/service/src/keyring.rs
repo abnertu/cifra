@@ -61,6 +61,8 @@ pub enum StorageFault {
     },
     /// Another program changed the files.
     Changed,
+    /// No key file is usable, so no password opens the store again.
+    NoKeyFile,
     /// The change is in place, and a power loss can take it back.
     NotDurable,
     /// A file has a fault, so the collection is not served.
@@ -83,6 +85,7 @@ impl fmt::Display for StorageFault {
                 io::Error::from_raw_os_error(code)
             ),
             Self::Changed => formatter.write_str("changed"),
+            Self::NoKeyFile => formatter.write_str("no key file"),
             Self::NotDurable => formatter.write_str("not durable"),
             Self::Stopped => formatter.write_str("stopped: run cifra status"),
         }
