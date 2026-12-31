@@ -22,6 +22,7 @@ mod tests {
 
     const TIME: u64 = 1_767_225_600;
     const LOGIN: &str = "login.collection";
+    const KEY_FILES: [&str; 2] = ["keys", "keys.copy"];
 
     fn password(text: &str) -> Guarded {
         Guarded::fill(text.len(), |bytes| {
@@ -96,7 +97,7 @@ mod tests {
 
     impl Passwords {
         fn opens(&self, files: &Files, text: &str) -> bool {
-            let chosen = ["keys", "keys.copy"]
+            let chosen = KEY_FILES
                 .iter()
                 .find_map(|name| KeyFile::parse(files.get(*name)?).ok())
                 .unwrap_or_else(|| panic!("no usable key file in {:?}", files.keys()));
@@ -595,7 +596,7 @@ mod tests {
     #[test]
     fn a_changed_file_stays() {
         let met = Met::new();
-        let changed: [(&str, Event); 12] = [
+        let changed: [(&str, Event); 13] = [
             ("another file of this generation", |fs, other| {
                 fs.put(LOGIN, &other[LOGIN]);
             }),
@@ -620,9 +621,14 @@ mod tests {
                 fs.edit(LOGIN, |bytes| bytes.resize((64 << 20) + 1, 0));
             }),
             ("another directory", |fs, _| fs.move_away()),
-            ("no key file", |fs, _| {
-                fs.remove("keys");
-                fs.remove("keys.copy");
+            ("two broken key files", |fs, _| {
+                for name in KEY_FILES {
+                    fs.edit(name, |bytes| flip(bytes));
+                }
+            }),
+            ("a broken key file beside another one", |fs, other| {
+                fs.edit("keys", |bytes| flip(bytes));
+                fs.put("keys.copy", &other["new keys"]);
             }),
             ("another password", |fs, other| {
                 fs.put("keys", &other["new keys"]);
@@ -644,7 +650,8 @@ mod tests {
                 if !is_back {
                     let saved = store.save(&mut login);
                     assert!(
-                        matches!(saved, Err(Error::Changed | Error::NoKeyFile)),
+                        matches!(&saved, Err(Error::Changed))
+                            || matches!(&saved, Err(Error::Refused { file, .. }) if file == "keys"),
                         "{name}: {saved:?}"
                     );
                     assert!(directory.files() == there, "{name}");
@@ -715,6 +722,211 @@ mod tests {
                 read_login(&directory.files(), &met.unlocked) == met.before,
                 "{name}"
             );
+        }
+    }
+
+    /// A state of a key file, and whether the disk lost the one that opened.
+    type KeyEvent = (&'static str, bool, fn(&FaultFs, &str, &Files));
+
+    const KEY_EVENTS: [KeyEvent; 10] = [
+        ("whole", false, |_, _, _| {}),
+        ("missing", true, |fs, name, _| fs.remove(name)),
+        ("decayed", true, |fs, name, _| {
+            fs.decay(name, |bytes| flip(bytes));
+        }),
+        ("a decayed version", true, |fs, name, _| {
+            fs.decay(name, |bytes| bytes[8] = 2);
+        }),
+        ("a bad block", true, |fs, name, _| fs.bad_block(name, true)),
+        ("newer", false, |fs, name, other| {
+            fs.put(name, &other["newer"]);
+        }),
+        ("older", false, |fs, name, other| {
+            fs.put(name, &other["older"]);
+        }),
+        ("foreign", false, |fs, name, other| {
+            fs.put(name, &other["foreign"]);
+        }),
+        ("broken by a program", false, |fs, name, _| {
+            fs.edit(name, |bytes| flip(bytes));
+        }),
+        ("a later version", false, |fs, name, _| {
+            fs.edit(name, |bytes| bytes[8] = 2);
+        }),
+    ];
+
+    /// The bytes of the key file that a reader uses.
+    fn chosen(files: &Files) -> Option<&Vec<u8>> {
+        let parse = |name| {
+            let bytes = files.get(name)?;
+
+            Some(KeyFile::parse(bytes).map(|_| bytes))
+        };
+
+        match parse("keys") {
+            Some(Ok(bytes)) => Some(bytes),
+            Some(Err(Reason::Version)) => None,
+            _ => parse("keys.copy")?.ok(),
+        }
+    }
+
+    #[test]
+    fn each_pair_of_key_files() {
+        // The memory has the second generation of the key file.
+        let (mut files, first) = new_store();
+        let mut other = Files::from([
+            ("older".to_owned(), files["keys"].clone()),
+            ("foreign".to_owned(), new_store().0["keys"].clone()),
+        ]);
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        change_password(&store, &first).unwrap();
+        files = directory.files();
+        let unlocked = store.unlock(&password("two")).unwrap();
+        change_password(&store, &unlocked).unwrap();
+        other.insert("newer".to_owned(), directory.files()["keys"].clone());
+
+        // Each directory of the same files has the same stamps, so one hash serves all.
+        let unlocked = hold(&FaultFs::with(&files))
+            .unlock(&password("two"))
+            .unwrap();
+        for (keys, copy) in KEY_EVENTS
+            .iter()
+            .flat_map(|keys| KEY_EVENTS.iter().map(move |copy| (keys, copy)))
+        {
+            let case = format!("keys {}, keys.copy {}", keys.0, copy.0);
+            for is_change in [true, false] {
+                let directory = FaultFs::with(&files);
+                let store = hold(&directory);
+                let mut login = store.collection("login", &unlocked).unwrap();
+                let events = [("keys", keys), ("keys.copy", copy)];
+                let write = |login: &mut Collection| {
+                    if is_change {
+                        apply(&store, login, |_, _| Change::Label("Login"))
+                    } else {
+                        store.save(login).map(drop)
+                    }
+                };
+                // The second time meets the files of the first write.
+                for _ in 0..2 {
+                    for (name, event) in events {
+                        event.2(&directory, name, &other);
+                    }
+
+                    let mut expected = directory.files();
+                    for (name, event) in events {
+                        if event.1 {
+                            expected.insert(name.to_owned(), files["keys"].clone());
+                        }
+                    }
+
+                    let opens = chosen(&expected) == Some(&files["keys"]);
+                    let result = write(&mut login);
+                    assert_eq!(result.is_ok(), opens, "{case}: {result:?}");
+                    let found = directory.files();
+                    for name in KEY_FILES {
+                        assert!(found.get(name) == expected.get(name), "{case}: {name}");
+                    }
+
+                    // A refused collection takes no other change.
+                    if !opens {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stale_copy_replaces_no_broken_keys() {
+        let (files, unlocked) = new_store();
+        let old = files["keys.copy"].clone();
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        change_password(&store, &unlocked).unwrap();
+        directory.put("keys.copy", &old);
+        directory.decay("keys", |bytes| flip(bytes));
+        let broken = directory.files()["keys"].clone();
+
+        // The old password opens the copy, and nobody knows that `keys` was newer.
+        let unlocked = store.unlock(&password("one")).unwrap();
+        let mut login = store.collection("login", &unlocked).unwrap();
+        directory.remove("keys.copy");
+        apply(&store, &mut login, |_, _| Change::Remove(1)).unwrap();
+        assert!(directory.files()["keys"] == broken);
+        assert!(directory.files()["keys.copy"] == old);
+    }
+
+    /// A store whose two key files are lost, with the open collection.
+    fn without_keys(files: &Files, unlocked: &Unlocked) -> (FaultFs, Held, Collection) {
+        let directory = FaultFs::with(files);
+        let store = hold(&directory);
+        let login = store.collection("login", unlocked).unwrap();
+        for name in KEY_FILES {
+            directory.remove(name);
+        }
+
+        (directory, store, login)
+    }
+
+    #[test]
+    fn crash_at_each_point_of_a_key_write_back() {
+        let (files, unlocked) = new_store();
+        let (directory, store, mut login) = without_keys(&files, &unlocked);
+        directory.arm(None);
+        assert!(store.save(&mut login).unwrap().unwrap().is_ok());
+        assert!(directory.files() == files);
+        for disk in directory.before_each_call() {
+            for state in disk.after_power_loss() {
+                assert!(state[LOGIN] == files[LOGIN]);
+                for name in KEY_FILES {
+                    assert!(state.get(name).is_none_or(|bytes| *bytes == files[name]));
+                }
+            }
+        }
+
+        assert_durable(&directory, |state| *state == files);
+    }
+
+    #[test]
+    fn fault_at_each_point_of_a_key_write_back() {
+        let (files, unlocked) = new_store();
+        let run = |fault| {
+            let (directory, store, mut login) = without_keys(&files, &unlocked);
+            directory.arm(fault);
+            let result = store
+                .save(&mut login)
+                .and_then(|saved| saved.unwrap().map_err(Error::NotDurable));
+
+            (directory, store, login, result)
+        };
+        let calls = run(None).0.before_each_call().len();
+        assert!(calls > 12, "{calls} calls");
+        for call in 0..calls {
+            for fault in [
+                Fault::Once(call, Errno::NOSPC),
+                Fault::From(call, Errno::NOSPC),
+                Fault::Short(call, None),
+                Fault::Each("sync directory", Errno::NOSPC),
+            ] {
+                let (directory, store, mut login, result) = run(Some(fault));
+                let found = directory.files();
+                assert!(found[LOGIN] == files[LOGIN]);
+                match result {
+                    // One key file is enough, and a power loss keeps it.
+                    Ok(()) => {
+                        assert_durable(&directory, |state| chosen(state) == Some(&files["keys"]));
+                    }
+                    Err(error) => {
+                        let error = error.to_string();
+                        assert!(error.contains("No space left"), "{fault:?}: {error}");
+                    }
+                }
+
+                directory.arm(None);
+                store.save(&mut login).unwrap();
+                assert!(directory.files() == files, "{fault:?}");
+            }
         }
     }
 

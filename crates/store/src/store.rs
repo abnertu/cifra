@@ -27,6 +27,8 @@ pub enum KeyFileName {
     Copy,
 }
 
+const KEY_FILES: [KeyFileName; 2] = [KeyFileName::Keys, KeyFileName::Copy];
+
 impl KeyFileName {
     /// The name of the file.
     #[must_use]
@@ -136,12 +138,15 @@ struct Chosen {
     file: KeyFile,
     name: KeyFileName,
     other: FileState,
+    /// The stamp of each name that holds the bytes of `file`, `keys` first.
+    stamps: [Option<Stamp>; 2],
 }
 
 /// Both key files as they are on the disk.
 struct Pair {
     keys: Candidate,
     copy: Candidate,
+    stamps: [Option<Stamp>; 2],
 }
 
 impl Pair {
@@ -151,6 +156,7 @@ impl Pair {
     /// later version, and no caller tries it after a wrong password: an old copy would open
     /// with a removed password.
     fn choose(self) -> Result<Chosen, Error> {
+        let stamps = self.stamps;
         let (name, file, other) = match (self.keys, self.copy) {
             (Candidate::Whole(file), copy) => (KeyFileName::Keys, file, copy),
             (Candidate::Refused(Reason::Version), _) => {
@@ -161,8 +167,51 @@ impl Pair {
             (Candidate::Missing, _) => return Err(Error::NoKeyFile),
         };
         let other = other.beside(&file);
+        // A name with other bytes gets no stamp. A broken `keys` can be newer than the copy in use.
+        let mut own = [None; 2];
+        for ((own, stamp), each) in own.iter_mut().zip(stamps).zip(KEY_FILES) {
+            if each == name || other == FileState::Same {
+                *own = stamp;
+            }
+        }
 
-        Ok(Chosen { file, name, other })
+        Ok(Chosen {
+            file,
+            name,
+            other,
+            stamps: own,
+        })
+    }
+
+    /// Refuse when a reader would not choose the file with these bytes.
+    fn require(self, bytes: &[u8]) -> Result<(), Error> {
+        let unreadable = [&self.keys, &self.copy]
+            .iter()
+            .any(|file| matches!(file, Candidate::Refused(Reason::Unreadable)));
+        match self.choose() {
+            Ok(chosen) if chosen.file.bytes() == bytes => Ok(()),
+            // The error can pass, and then the file can be the right one.
+            _ if unreadable => Err(Error::at("read the key file")(io::Error::other(
+                "unreadable",
+            ))),
+            _ => Err(Error::Changed),
+        }
+    }
+
+    /// Whether the disk lost each file, `keys` first. `own` holds the stamps of the files that
+    /// had the bytes in memory.
+    fn lost(&self, own: [Option<Stamp>; 2]) -> [bool; 2] {
+        let is_lost = |file: &Candidate, found: Option<Stamp>, own| match file {
+            Candidate::Whole(_) => false,
+            Candidate::Refused(_) => found.is_some() && found == own,
+            Candidate::Missing => true,
+        };
+        let ([keys, copy], [own_keys, own_copy]) = (self.stamps, own);
+
+        [
+            is_lost(&self.keys, keys, own_keys),
+            is_lost(&self.copy, copy, own_copy),
+        ]
     }
 
     /// Refuse a change while one of the files is of a later version, or while `keys` is
@@ -412,7 +461,7 @@ impl Store {
             .map_err(Into::into)
             .and_then(|whole| whole.open(name, keys.store_id(), &unlocked.master))
             .map_err(|failure| Error::of_file(&file, failure))?;
-        collection.set_source(stamp, keys.bytes());
+        collection.set_source(stamp, keys.bytes(), unlocked.chosen.stamps);
 
         Ok(collection)
     }
@@ -512,10 +561,12 @@ impl Store {
     }
 
     fn read_pair(&self) -> Result<Pair, Error> {
-        let read = |name: KeyFileName| {
-            let bytes = self.read(name.as_str(), key_file::MAGIC, limits::KEY_FILE)?;
+        let mut stamps = [None; 2];
+        let read = |name: KeyFileName, stamp: &mut Option<Stamp>| {
+            let bytes =
+                self.read_stamped(name.as_str(), key_file::MAGIC, limits::KEY_FILE, stamp)?;
 
-            Ok(
+            Ok::<_, Error>(
                 match bytes.map(|bytes| bytes.and_then(|bytes| KeyFile::parse(&bytes))) {
                     Some(Ok(file)) => Candidate::Whole(file),
                     Some(Err(reason)) => Candidate::Refused(reason),
@@ -524,9 +575,12 @@ impl Store {
             )
         };
 
+        let [keys, copy] = &mut stamps;
+
         Ok(Pair {
-            keys: read(KeyFileName::Keys)?,
-            copy: read(KeyFileName::Copy)?,
+            keys: read(KeyFileName::Keys, keys)?,
+            copy: read(KeyFileName::Copy, copy)?,
+            stamps,
         })
     }
 
@@ -585,7 +639,8 @@ impl Store {
 pub struct Applied {
     /// The ID of the item, or 0 for the label of the collection.
     pub id: u64,
-    /// Whether the write brought back a file that the disk lost.
+    /// Whether the store brought back a file that the disk lost, since the last change that
+    /// told so.
     pub healed: bool,
     /// The error of the last sync. The change is then in memory and in the file, and a power
     /// loss can still take it away. So do not acknowledge it.
@@ -748,8 +803,8 @@ impl Held {
         applied
     }
 
-    /// Bring back the file of a collection that the disk lost, before the memory goes. This writes
-    /// nothing while the file is the one of the last read or write.
+    /// Bring back each file that the disk lost, before the memory goes. This writes nothing while
+    /// the key files and the collection are those of the last read or write.
     ///
     /// Returns the result of the last sync, or `None` without a write.
     ///
@@ -765,13 +820,16 @@ impl Held {
     ) -> Result<Option<Result<(), io::Error>>, Error> {
         let file = format!("{}{SUFFIX}", collection.name());
         self.require_place()?;
-        self.read_pair()?.choose()?;
-        if let Some(keys) = collection.source().and_then(|source| source.keys.as_ref()) {
-            self.require_key_file(keys)?;
+        if let Err(error) = self.write_back_keys(collection) {
+            if matches!(error, Error::Changed) {
+                self.read_pair()?.choose()?;
+            }
+
+            return Err(error);
         }
 
         if !self.is_lost(&file, collection)? {
-            return Ok(None);
+            return Ok(collection.take_restored().then_some(Ok(())));
         }
 
         // This compares the files again, as before each write.
@@ -810,16 +868,64 @@ impl Held {
             .encode()
             .map_err(|failure| Error::of_file(&file, failure))?;
         self.require_place()?;
-        if let Some(keys) = collection.source().and_then(|source| source.keys.as_ref()) {
-            self.require_key_file(keys)?;
-        }
-
+        self.write_back_keys(collection)?;
         let healed = self.is_lost(&file, collection)?;
         let Replaced { durable, stamp } = self.replace(&file, &bytes)?;
         // The file is in place also when its directory is not durable.
         collection.set_written(&bytes, stamp);
 
-        Ok((healed, durable))
+        Ok((collection.take_restored() || healed, durable))
+    }
+
+    /// Write the key file in memory to each name that lost it, and refuse unless a reader then
+    /// chooses it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Held::require_key_file`], or the first error of a write when no key file is
+    /// safe on the disk.
+    fn write_back_keys(&self, collection: &mut Collection) -> Result<(), Error> {
+        let Some(keys) = collection.source_keys() else {
+            return Ok(());
+        };
+        let pair = self.read_pair()?;
+        let lost = pair.lost(keys.stamps);
+        if !lost.contains(&true) {
+            return pair.require(&keys.bytes);
+        }
+
+        let bytes = keys.bytes.clone();
+        // One good key file opens the store, so a failed write of the other one stops nothing.
+        let mut is_safe = [&pair.keys, &pair.copy]
+            .iter()
+            .any(|file| matches!(file, Candidate::Whole(file) if file.bytes() == bytes));
+        let mut first_error = None;
+        for (name, is_lost) in KEY_FILES.into_iter().zip(lost) {
+            if !is_lost {
+                continue;
+            }
+
+            let written = self.replace(name.as_str(), &bytes).and_then(|replaced| {
+                collection.set_key_restored(name, replaced.stamp);
+
+                replaced
+                    .durable
+                    .map_err(Error::at("sync the directory of the key file"))
+            });
+            match written {
+                Ok(()) => is_safe = true,
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+
+        match first_error {
+            Some(error) if !is_safe => Err(error),
+            first_error => self
+                .require_key_file(&bytes)
+                .map_err(|error| first_error.unwrap_or(error)),
+        }
     }
 
     /// Refuse a key file that opened elsewhere, or that another program replaced since then.
@@ -850,18 +956,7 @@ impl Held {
     /// Refuse when a reader would not choose the key file that this one opened. Nobody could
     /// open a new collection file after a restart.
     fn require_key_file(&self, bytes: &[u8]) -> Result<(), Error> {
-        let pair = self.read_pair()?;
-        let unreadable = [&pair.keys, &pair.copy]
-            .iter()
-            .any(|file| matches!(file, Candidate::Refused(Reason::Unreadable)));
-        match pair.choose() {
-            Ok(chosen) if chosen.file.bytes() == bytes => Ok(()),
-            // The error can pass, and then the file can be the right one.
-            _ if unreadable => Err(Error::at("read the key file")(io::Error::other(
-                "unreadable",
-            ))),
-            _ => Err(Error::Changed),
-        }
+        self.read_pair()?.require(bytes)
     }
 
     /// Compare the file on the disk with the one that the collection came from. Returns whether

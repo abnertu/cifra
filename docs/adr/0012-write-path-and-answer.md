@@ -26,7 +26,7 @@ Each other difference is `changed`, and the daemon writes nothing. A person put 
 
 ### No answer without a key file
 
-The daemon compares the key file before each write. A collection file without its key file opens for nobody, so its success answer would be a lie.
+The daemon compares the key file before each write. A collection file without its key file opens for nobody, so its success answer would be a lie. [ADR 0014](0014-write-back-and-history.md) brings a lost key file back first.
 
 ### Lock the directory
 

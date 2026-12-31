@@ -42,7 +42,7 @@ enum Login {
     /// The daemon holds no key and no sealed part.
     Locked(LockedView),
     /// The daemon holds the keys and each sealed part.
-    Open(Collection),
+    Open(Box<Collection>),
     /// A file has a fault. The text is for the report.
     Stopped(Cause),
 }
@@ -446,7 +446,7 @@ impl Keyring for DurableKeyring {
         match opened {
             Ok(None) => Ok(()),
             Ok(Some(collection)) => {
-                self.login = Login::Open(collection);
+                self.login = Login::Open(Box::new(collection));
 
                 Ok(())
             }

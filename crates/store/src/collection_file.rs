@@ -1,5 +1,6 @@
 //! The collection file: the open fields of a collection, and its items with two sealed parts.
 
+use std::mem;
 use std::sync::Arc;
 
 use cifra_crypto::{MacKey, MasterKey, SealKey, Sealed, SecretBytes, index_hash, random};
@@ -8,7 +9,7 @@ use crate::cursor::Cursor;
 use crate::envelope::{self, VERSION};
 use crate::parts::{self, Meta, Secret};
 use crate::vfs::Stamp;
-use crate::{Failure, Reason, limits};
+use crate::{Failure, KeyFileName, Reason, limits};
 
 /// The first bytes of a collection file.
 pub const MAGIC: [u8; 8] = *b"\x89CFC\r\n\x1a\n";
@@ -454,6 +455,7 @@ impl<'a> CollectionFile<'a> {
                 keys: None,
             }),
             replaced: false,
+            restored: false,
         };
         for item in &collection.state.items {
             let meta = collection.open_meta(item)?;
@@ -531,8 +533,16 @@ pub struct Source {
     pub checksum: [u8; 32],
     /// The stamp of the collection file. Without one, a broken file counts as changed.
     pub stamp: Option<Stamp>,
-    /// The bytes of the key file that opened. A new store has none yet.
-    pub keys: Option<Vec<u8>>,
+    /// The key file that opened. A new store has none yet.
+    pub keys: Option<KeySource>,
+}
+
+/// The key file that a collection was opened with.
+pub struct KeySource {
+    /// The bytes of the file.
+    pub bytes: Vec<u8>,
+    /// The stamps of `keys` and `keys.copy`, each only while its name held these bytes.
+    pub stamps: [Option<Stamp>; 2],
 }
 
 /// An open collection. Its secrets stay sealed until a call asks for one.
@@ -543,6 +553,8 @@ pub struct Collection {
     source: Option<Source>,
     /// Whether a write found files that another program put there.
     replaced: bool,
+    /// Whether a key file came back since the last write that told so.
+    restored: bool,
 }
 
 /// What a change alters. A copy is cheap, because the copies share the sealed parts.
@@ -599,6 +611,7 @@ impl Collection {
             },
             source: None,
             replaced: false,
+            restored: false,
         })
     }
 
@@ -643,11 +656,41 @@ impl Collection {
     }
 
     /// Record the files that the collection came from.
-    pub(crate) fn set_source(&mut self, stamp: Option<Stamp>, keys: &[u8]) {
+    pub(crate) fn set_source(
+        &mut self,
+        stamp: Option<Stamp>,
+        keys: &[u8],
+        stamps: [Option<Stamp>; 2],
+    ) {
         if let Some(source) = &mut self.source {
             source.stamp = stamp;
-            source.keys = Some(keys.to_vec());
+            source.keys = Some(KeySource {
+                bytes: keys.to_vec(),
+                stamps,
+            });
         }
+    }
+
+    /// The key file that opened. `None` before the first unlock of a new store.
+    pub(crate) fn source_keys(&self) -> Option<&KeySource> {
+        self.source.as_ref()?.keys.as_ref()
+    }
+
+    /// Record that a key file is in its place again.
+    pub(crate) fn set_key_restored(&mut self, name: KeyFileName, stamp: Option<Stamp>) {
+        self.restored = true;
+        if let Some(source) = self.source.as_mut().and_then(|source| source.keys.as_mut()) {
+            let [keys, copy] = &mut source.stamps;
+            match name {
+                KeyFileName::Keys => *keys = stamp,
+                KeyFileName::Copy => *copy = stamp,
+            }
+        }
+    }
+
+    /// Whether a key file came back since the last call.
+    pub(crate) fn take_restored(&mut self) -> bool {
+        mem::take(&mut self.restored)
     }
 
     /// Record that `bytes` of [`Collection::encode`] are the file now.

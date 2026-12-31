@@ -287,6 +287,8 @@ The state of the file that the reader did not use is one of these: `same`, `diff
 
 A repair writes the bytes of the used file over the other one. It runs only after an unlock, because the MAC then authenticates the bytes. It keeps the generation. When both files have the same bytes, it only syncs the directory.
 
+The daemon can write the bytes of an open key file back to a name that the disk lost ([Durability](durability.md#the-files-on-the-disk)). This keeps the generation too.
+
 No write and no repair of the key file runs in these two states:
 
 - `keys` or `keys.copy` is refused with `version`.

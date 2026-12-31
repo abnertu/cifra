@@ -72,7 +72,7 @@ attention: <count>
   - A key file that is refused or missing, and a `keys.copy` that is not `same`.
   - A stopped collection.
   - A last write that is not `none` or `ok`.
-  - `healed: yes`.
+  - `healed: yes`. The daemon brought back a collection file or a key file that the disk lost.
   - `unsaved: yes`. A lock dropped changes that the disk does not have ([Durability](durability.md#before-the-memory-goes)).
 - A data directory without a store has no lines for its files.
 

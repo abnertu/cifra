@@ -134,6 +134,8 @@ pub enum Fault {
     Once(usize, Errno),
     /// The next call with this name fails.
     Next(&'static str, Errno),
+    /// Each call with this name fails.
+    Each(&'static str, Errno),
     /// Each call from this one on fails, as on a full or dead disk.
     From(usize, Errno),
     /// A write takes half of its bytes, and the next write gives this error or takes the rest.
@@ -171,6 +173,7 @@ impl State {
 
                 error
             }
+            Some(Fault::Each(wanted, error)) if wanted == name => error,
             Some(Fault::Once(at, error)) if at == place => error,
             Some(Fault::From(at, error)) if at <= place => error,
             Some(Fault::Short(at, Some(error))) if at + 1 == place && name == "write" => error,
@@ -354,6 +357,9 @@ impl Vfs for FaultFs {
         let file = state.disk.live.remove(from).ok_or(Errno::NOENT)?;
         state.disk.live.insert(to.to_owned(), file);
         state.disk.touch(file);
+        // The new file has other blocks.
+        state.cut.remove(to);
+        state.bad.remove(to);
 
         Ok(())
     }

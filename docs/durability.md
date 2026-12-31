@@ -27,9 +27,16 @@ The client gets its answer after step 7. An acknowledged change is on the disk a
 
 ### The files on the disk
 
-Before a write, the daemon reads the key file and the current file again.
+Before a write, the daemon reads both key files and the current file again.
 
-The key file that a reader would choose must have the bytes of the one that opened. Otherwise the change is refused with `changed`. Nobody could open the new file after a restart.
+It writes the key file from its memory to each of `keys` and `keys.copy` that the disk lost. This is a heal too. A name is lost in two cases:
+
+- It is missing.
+- It held the bytes that opened, it has the stamp from that time, and it does not read as a key file any more.
+
+The daemon looks at each name alone. It never writes over a whole key file, or over a file with another stamp. It also leaves a `keys` that was broken at the unlock, because that file can be newer than the copy in use.
+
+After that, the key file that a reader would choose must have the bytes of the one that opened. Otherwise the change is refused with `changed`. Nobody could open the new file after a restart. When the daemon can put back no key file, the change gets the error of that write.
 
 The current file decides between four ways:
 
@@ -47,14 +54,13 @@ The current file decides between four ways:
 
 ### Before the memory goes
 
-A lock drops the memory, and the memory can hold the only good state. So the daemon compares the file with the memory before each lock. It does the same before it ends by `SIGTERM`, by `SIGINT` or with its bus.
+A lock drops the memory, and the memory can hold the only good state. So the daemon compares the key files and the collection file with the memory before each lock. It does the same before it ends by `SIGTERM`, by `SIGINT` or with its bus.
 
-- The file is the one of the last read or write: the daemon writes nothing.
-- [The table](#the-files-on-the-disk) gives a heal: the daemon writes the state of the memory, and then locks. This also raises the generation.
+- The files are those of the last read or write: the daemon writes nothing.
+- [The rules above](#the-files-on-the-disk) give a heal: the daemon writes the state of the memory, and then locks. A heal of the collection also raises its generation.
 - Each other case, and a write that fails: the daemon locks all the same. A file that a program put there stays.
-- Both key files are missing or broken, or a reader would choose another one: the daemon writes nothing and locks. No password then opens the collection again, and no command brings the key file back yet.
 
-In the last two cases, changes can be lost. The daemon prints one line to its log. `cifra status` shows `unsaved: yes` with the kind of the fault until the daemon ends.
+In the last case, changes can be lost, or no password opens the collection any more. The daemon prints one line to its log. `cifra status` shows `unsaved: yes` with the kind of the fault until the daemon ends.
 
 `SIGKILL` and a power loss skip this step. A file that was lost before them stays lost.
 
@@ -71,7 +77,7 @@ On a disk that hangs, a stop waits for the disk too, because one thread does all
 
 The current name always points to a file that was synced before it got that name. So a crash leaves a whole file, with the old state or the new one.
 
-A key file change writes `keys` and then `keys.copy`. It syncs the directory after each rename. So `keys.copy` is never newer than `keys`.
+A password change writes `keys` and then `keys.copy`. It syncs the directory after each rename. So it never leaves a `keys.copy` that is newer than `keys`.
 
 ## How the tests prove it
 
@@ -107,7 +113,7 @@ ext4, btrfs and XFS are taken to give them. No test cuts the power of a real dis
 
 - An unlock looks at the directory again. It opens a stopped collection whose good file came back.
 - A collection whose MAC fails at the unlock is stopped too.
-- The daemon creates no store and writes no key file. It makes only the empty directory.
+- The start and an unlock write nothing. The daemon makes only the empty directory, and creates no store.
 
 ## Why a stopped collection answers an error
 

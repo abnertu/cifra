@@ -18,7 +18,7 @@ import time
 import unittest
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import store_reader
@@ -44,6 +44,7 @@ from harness import (
 from jeepney import DBusAddress, new_method_call
 
 NONE = "/"
+KEY_FILES = ("keys", "keys.copy")
 SEARCH = {"application": "cifra"}
 SECRET_STORAGE = """
 import secretstorage
@@ -525,6 +526,51 @@ class LostFileTest(DurableTest):
         self.kill()
         self.cifra("verify", text=PASSWORD + b"\n")
 
+    @contextmanager
+    def decaying(self, *names: str) -> Iterator[None]:
+        """Run the block with these files, and then change one byte of each as a bad disk does."""
+        with ExitStack() as stack:
+            pages: list[tuple[int, mmap.mmap]] = []
+            for name in names:
+                file = stack.enter_context((self.store / name).open("r+b"))
+                page = stack.enter_context(mmap.mmap(file.fileno(), 0))
+                # The first write through a mapping sets the time of the file, and the next one
+                # does not. So the block sees the file after the first one.
+                page[-1] = page[-1]
+                pages.append((file.fileno(), page))
+
+            yield
+            for file, page in pages:
+                before = os.stat(file)
+                page[-1] ^= 1
+                self.assertEqual(before.st_ctime_ns, os.stat(file).st_ctime_ns)
+
+    def assert_key_files(self, keys: bytes) -> None:
+        """Both key files have the bytes that opened, and the password opens the store."""
+        for name in KEY_FILES:
+            self.assertTrue((self.store / name).read_bytes() == keys, name)
+
+    def test_lost_key_files_come_back(self) -> None:
+        keys = (self.store / "keys").read_bytes()
+        self.open()
+        for name in KEY_FILES:
+            (self.store / name).unlink()
+
+        self.drop_keys()
+        self.assert_dropped("no")
+        self.assert_key_files(keys)
+        self.assert_whole(14)
+
+    def test_decayed_key_files_come_back(self) -> None:
+        keys = (self.store / "keys").read_bytes()
+        with self.decaying(*KEY_FILES):
+            self.open()
+
+        self.drop_keys()
+        self.assert_dropped("no")
+        self.assert_key_files(keys)
+        self.assert_whole(14)
+
     def test_a_missing_file_comes_back(self) -> None:
         item = self.open()
         (self.store / "login.collection").unlink()
@@ -536,21 +582,11 @@ class LostFileTest(DurableTest):
         self.assertEqual(self.client.read(self.client.open_session(), item), b"synthetic-last")
 
     def test_a_decayed_file_comes_back(self) -> None:
-        self.memory = self.locked_memory()
-        with (
-            (self.store / "login.collection").open("r+b") as file,
-            mmap.mmap(file.fileno(), 0) as page,
-        ):
-            # The first write through a mapping sets the time of the file, and the next one does
-            # not. So the unlock sees the file after the first one, as with a block that decays.
-            page[-1] = page[-1]
+        with self.decaying("login.collection"):
+            self.memory = self.locked_memory()
             self.unlock()
-            before = os.stat(file.fileno())
-            page[-1] ^= 1
-            after = os.stat(file.fileno())
-            self.assertEqual(before.st_ctime_ns, after.st_ctime_ns)
-            self.drop_keys()
 
+        self.drop_keys()
         self.assert_dropped("no")
         self.assert_whole(13)
 
@@ -563,14 +599,27 @@ class LostFileTest(DurableTest):
         self.assert_dropped("yes (cannot make the new file: Permission denied (os error 13))")
         self.assertEqual(sorted(self.snapshot()), ["keys", "keys.copy"])
 
-    def test_a_lost_key_file_is_no_secret(self) -> None:
+    def test_broken_key_files_stop_no_lock(self) -> None:
         # The collection is whole, and no password opens it any more.
         self.open()
-        (self.store / "keys").unlink()
-        (self.store / "keys.copy").write_bytes(b"decayed")
+        for name in KEY_FILES:
+            (self.store / name).write_bytes(b"broken by a program")
+
         before = self.snapshot()
         self.drop_keys()
         self.assert_dropped("yes (no key file)")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_missing_key_files_stop_no_lock(self) -> None:
+        self.open()
+        for name in KEY_FILES:
+            (self.store / name).unlink()
+
+        self.store.chmod(0o500)
+        self.addCleanup(self.store.chmod, 0o700)
+        before = self.snapshot()
+        self.drop_keys()
+        self.assert_dropped("yes (cannot make the new file: Permission denied (os error 13))")
         self.assertEqual(self.snapshot(), before)
 
     def test_a_newer_file_stays(self) -> None:
@@ -621,6 +670,21 @@ class LostFileBusEndTest(LostFileTest):
         self.drop_keys()
         self.assert_dropped("no")
         self.assert_whole(14)
+
+
+class ChangeWithoutKeyFilesTest(DurableTest):
+    def test_a_change_brings_the_key_files_back(self) -> None:
+        keys = (self.store / "keys").read_bytes()
+        self.unlock()
+        for name in KEY_FILES:
+            (self.store / name).unlink()
+
+        self.client.item(f"{LOGIN}/1", "Delete")
+        for name in KEY_FILES:
+            self.assertTrue((self.store / name).read_bytes() == keys, name)
+
+        self.assertEqual(self.report(status=6)["healed"], "yes")
+        self.assertEqual(len(self.read_login().items), 12)
 
 
 class SilentDaemonTest(DaemonTest):
