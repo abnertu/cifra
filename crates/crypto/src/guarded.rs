@@ -3,6 +3,8 @@
 use core::fmt;
 use core::ptr::NonNull;
 use core::slice;
+use std::io::{self, Write};
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::sodium::{self, KEY};
@@ -23,7 +25,7 @@ pub fn memory_locked() -> bool {
 ///
 /// The memory has a guard page on each side, stays out of a core dump and is locked against
 /// swap where the limit of the process allows it. It is filled one time and then read-only. The
-/// bytes are wiped when the value goes. No function gives them out of this crate.
+/// bytes are wiped when the value goes. Only [`Guarded::send`] gives them out of this crate.
 pub struct Guarded {
     start: NonNull<u8>,
     length: usize,
@@ -92,6 +94,15 @@ impl Guarded {
         sodium::same(self.bytes(), other.bytes())
     }
 
+    /// Write the bytes to a Unix socket, with no copy of them in this process.
+    ///
+    /// # Errors
+    ///
+    /// The error of the socket.
+    pub fn send(&self, mut socket: &UnixStream) -> io::Result<()> {
+        socket.write_all(self.bytes())
+    }
+
     /// The bytes, for a call of libsodium.
     pub(crate) fn bytes(&self) -> &[u8] {
         // SAFETY: `fill` checked that the region has `length` bytes or more. Nothing writes to
@@ -141,6 +152,7 @@ impl Key {
 mod tests {
     use std::env;
     use std::hint::black_box;
+    use std::io::Read;
     use std::os::unix::process::ExitStatusExt;
     use std::process::Command;
 
@@ -149,6 +161,23 @@ mod tests {
     /// The fault for the child process of the test.
     const FAULT: &str = "GUARDED_MEMORY_FAULT";
     const SIGSEGV: i32 = 11;
+
+    #[test]
+    fn a_socket_gets_each_byte() {
+        let password = Guarded::fill(16, |bytes| {
+            bytes[..9].copy_from_slice(b"synthetic");
+
+            Ok::<_, Fault>(9)
+        })
+        .unwrap();
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        password.send(&ours).unwrap();
+        drop(ours);
+        let mut received = Vec::new();
+        theirs.read_to_end(&mut received).unwrap();
+
+        assert_eq!(received, b"synthetic");
+    }
 
     #[test]
     fn guarded_memory_traps() {

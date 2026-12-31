@@ -12,6 +12,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys.workspace = true
+cifra-control.workspace = true
 cifra-crypto.workspace = true
 cifra-service.workspace = true
 cifra-store.workspace = true
@@ -21,6 +22,13 @@ zbus.workspace = true
 [[bin]]
 name = "collection_file"
 path = "fuzz_targets/collection_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "control_frame"
+path = "fuzz_targets/control_frame.rs"
 test = false
 doc = false
 bench = false

@@ -12,6 +12,7 @@ repository = "https://github.com/abnertu/cifra"
 publish = false
 
 [workspace.dependencies]
+cifra-control = { path = "crates/control" }
 cifra-crypto = { path = "crates/crypto" }
 cifra-service = { path = "crates/service" }
 cifra-store = { path = "crates/store" }

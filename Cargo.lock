@@ -118,6 +118,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cifra-control"
+version = "0.0.0"
+
+[[package]]
 name = "cifra-crypto"
 version = "0.0.0"
 dependencies = [
@@ -128,6 +132,7 @@ dependencies = [
 name = "cifra-fuzz"
 version = "0.0.0"
 dependencies = [
+ "cifra-control",
  "cifra-crypto",
  "cifra-service",
  "cifra-store",
