@@ -7,7 +7,8 @@ The store is a directory with these files:
 - `keys` holds the master key, sealed with each password.
 - `keys.copy` holds the same bytes as `keys`.
 - `<name>.collection` holds one collection. There is one such file for each collection.
-- `lock` is empty. A writer locks it.
+
+A reader ignores each other name, such as the file `lock` of an earlier build.
 
 The section [Sources](#sources) names the document behind each primitive and number. The reasons for the design are in [ADR 0004](adr/0004-store-format.md) and [ADR 0011](adr/0011-key-slots-and-file-authentication.md).
 
@@ -76,7 +77,7 @@ The files `keys` and `keys.copy` have this layout. The size is `99 + 96 × n` by
 | 0 | 8 | Magic | `89 43 46 4B 0D 0A 1A 0A` |
 | 8 | 2 | Version | 1 |
 | 10 | 16 | Store ID | Random, made once for a store |
-| 26 | 8 | Generation | 1 to 2^64 - 2. Each change adds 1. |
+| 26 | 8 | Generation | 1 to 2^64 - 2. Each change raises it. |
 | 34 | 1 | Slot count `n` | 1 to 8 |
 | 35 | 96 × n | Slots | Their order has no meaning |
 | 35 + 96n | 32 | MAC | `MAC(KDF(MK, "cfkeymac", 0), each byte before this field)` |
@@ -129,7 +130,7 @@ The size is 64 MiB (67,108,864 bytes) or less.
 | 2 | Version | 1 |
 | 16 | Store ID | That of the key file |
 | 8 | File ID | Random, made once for the file |
-| 8 | Generation | 1 to 2^64 - 2. Each write adds 1. |
+| 8 | Generation | 1 to 2^64 - 2. Each write raises it. |
 | 8 | Created | Seconds since 1970-01-01 00:00 UTC, any value |
 | 8 | Modified | The same form |
 | 16 | Index salt | Random, made once for the file |
@@ -251,7 +252,7 @@ A reader compares each count and size with the bytes that are left before it use
 
 ## Limits
 
-A reader and a writer use the same limits. A writer reads its own bytes with the reader before it writes them.
+A reader and a writer use the same limits. A writer reads its own bytes with the reader before it writes them. It refuses a change that would pass a limit, and the collection stays as it was.
 
 | Limit | Value |
 | --- | --- |
@@ -297,8 +298,10 @@ One decayed byte in the version field of `keys` also stops the store. Compare th
 
 One program at a time writes, and it replaces a whole file:
 
-1. Lock the file `lock` with `flock`, in exclusive mode and without waiting. Refuse with `in use` when another program holds it.
-2. Read the current file again. For a key file, this is the file that a reader chooses. Refuse with `in use` unless it is the state that the change started from.
+1. Lock the data directory with `flock`, in exclusive mode and without waiting. Refuse with `in use` when another program holds it. Hold the lock until the program ends.
+2. Read the current file again, and compare it with the state that the change started from:
+   - For a key file, this is the file that a reader chooses. Refuse with `in use` when its bytes differ.
+   - For a collection file, the checksum decides. [Durability](durability.md#the-files-on-the-disk) says when a writer heals a difference, and when it refuses with `changed`.
 3. Build the new bytes in memory, and read them with the reader.
 4. Remove `.<file name>.new`, the rest of a crash. The lock makes this safe.
 5. Create `.<file name>.new` with mode 0600, write the bytes and sync the file.

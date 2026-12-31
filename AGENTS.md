@@ -10,7 +10,7 @@ Cifra is a Secret Service provider in Rust. It is not ready for real secrets.
 - Never connect a build or a test to the session bus of the user. Start a private bus with a temporary `HOME`, `XDG_RUNTIME_DIR` and `XDG_DATA_HOME`.
 - Never read a file below `~/.local/share/keyrings`.
 - Keep the guard that refuses the bus of a login session until the gates of [ADR 0008](docs/adr/0008-gates-for-real-secrets.md) pass. A promise alone does not keep real secrets out.
-- Give each key and each password the type `Guarded`, or a key type over it. No function gives their bytes out of the crate `crypto`.
+- Give each key and each password the type `Guarded`, or a key type over it. No function gives their bytes out of the crate `crypto`, with one exception: `Guarded::send` writes a password to a Unix socket.
 - Give each other secret the type `SecretBytes`. It has no `Display`, no `Clone` and a redacted `Debug`, so no format string can print it.
 
 ## Code
@@ -19,6 +19,7 @@ Cifra is a Secret Service provider in Rust. It is not ready for real secrets.
 - Use a primitive of a library. Never write a cipher, a mode or a key derivation. A fault there shows in no test.
 - Declare a libsodium function only in `crates/crypto/src/sys.rs`, with its C prototype beside it. No compiler compares the two, so a reviewer must.
 - Send each change of the keyring to the owner task. zbus runs calls as tasks, so two direct writes can interleave.
+- Reach the data directory only through `Vfs`. A direct call is a write that no crash test sees. The one exception is `make_directory`: it runs before the directory exists, and touches no file of a store.
 - Return a D-Bus error from a request. Never let a request panic.
 - Request the bus name before you open a store file. Another provider can hold the name.
 - Keep one blank line after a block and before a jump. rustfmt keeps blank lines and adds none, so review enforces this.
@@ -122,6 +123,7 @@ Cifra is a Secret Service provider in Rust. It is not ready for real secrets.
      3. Use the natural word order of the target language.
 - Read [docs/threat-model.md](docs/threat-model.md) before you change what the daemon stores, sends or logs.
 - Read [docs/format.md](docs/format.md) before you change a byte that the store writes. A changed layout gets a new version.
+- Read [docs/durability.md](docs/durability.md) before you change how the store writes, or what a stopped collection answers.
 - Read the record in [docs/adr/](docs/adr/) before you change a decision that it holds. Write a new record for a new decision.
 - Read [docs/development.md](docs/development.md) before you add a tool or a check.
 - Keep the README honest: the code has no independent audit.

@@ -1,0 +1,107 @@
+# Durability
+
+This document says how the daemon writes a change, and what a crash can leave. [The store format](format.md) defines the bytes. [ADR 0012](adr/0012-write-path-and-answer.md) gives the reasons.
+
+## Words
+
+- **Current file**: `<name>.collection`.
+- **Change**: one call that alters a collection. It adds an item, replaces a part, removes an item or sets the label.
+- **Acknowledge**: send the success answer of a change to its client.
+- **Stamp**: the inode, the size and the ctime of a file. A decayed block changes none of them. A program that writes, cuts, renames or replaces the file changes one or more.
+- **Stopped**: the daemon does not serve a collection, because a file has a fault.
+
+## The write of one change
+
+One task owns the keyring. It does these steps for one change, and no other call runs between them:
+
+1. Compare the path of the data directory with the open directory. Refuse with `changed` when they differ.
+2. Build the changed collection as a copy, and encode it. Read the bytes with the reader of the format.
+3. Read [the files on the disk](#the-files-on-the-disk), and compare them with the state in memory.
+4. Remove `.<file>.new`, the rest of a crash.
+5. Create `.<file>.new`, write each byte and sync the file.
+6. Rename it over the current file.
+7. Sync the directory.
+8. Put the copy in the place of the collection in memory. Send the signals. Acknowledge the change.
+
+The client gets its answer after step 7. An acknowledged change is on the disk and in its directory.
+
+### The files on the disk
+
+Before a write, the daemon reads the key file and the current file again.
+
+The key file that a reader would choose must have the bytes of the one that opened. Otherwise the change is refused with `changed`. Nobody could open the new file after a restart.
+
+The current file decides between four ways:
+
+| The current file | What the daemon does |
+| --- | --- |
+| It has the checksum of the last read or write. | It writes. |
+| Its name is missing. | It writes. This is a **heal**. |
+| It has the stamp of the last read or write. Its read fails with `EIO`, or a check of the format refuses its bytes. | It writes. This is a heal. |
+| It does not open or read for another reason, such as `EACCES`, `EMFILE`, or `EIO` with another stamp. | It fails this change alone. |
+| Each other case | It refuses with `changed`. |
+
+- A heal loses nothing. The memory holds the state that each client got an answer for. `cifra status` shows `healed` until the daemon ends, because the disk lost a file or a block.
+- `changed` protects what a person put there, such as a restored file or a file of a later version. A broken file with another stamp can be a copy that still runs.
+- After `changed`, the daemon refuses each later change. A lock and an unlock, or a restart, read the file again. Each read still comes from the memory.
+
+### When a step fails
+
+- **A failure before the rename is complete** leaves the old state in memory and on the disk. The client gets an error, and no signal goes out.
+- **A failure of the last sync** is the error `not durable`. The new file is in place, so the memory takes the new state and the signals go out. The client gets the error, because a power loss can bring the old file back.
+- The next change starts with a new file. The daemon never syncs a file again after a failed sync. A second sync can succeed after the system dropped the data.
+- A full disk refuses each change, also a removal, because each change writes a whole file.
+
+## Why each crash point is safe
+
+The current name always points to a file that was synced before it got that name. So a crash leaves a whole file, with the old state or the new one.
+
+A key file change writes `keys` and then `keys.copy`. It syncs the directory after each rename. So `keys.copy` is never newer than `keys`.
+
+## How the tests prove it
+
+- **A model of the file system** stops each write before each call, and builds each state that a power loss can leave. A name keeps its old or its new entry on its own. A file without a sync is empty, cut or changed.
+- **The same model** fails each call one time or from then on, and gives short counts.
+- **A test of the service** fails the sync, and compares what the client hears.
+- **The kill loop** ends the real daemon in its writes, and compares the keyring with a list of the acknowledged changes.
+- **A trace of the system calls** shows that the real code syncs in this order.
+
+## Limits of the claim
+
+The model takes three facts about the file system for granted:
+
+1. A rename is atomic.
+2. A file that was synced keeps its bytes after a power loss.
+3. A sync of the directory makes each of its entries durable.
+
+ext4, btrfs and XFS are taken to give them. No test cuts the power of a real disk. FAT, NFS and CIFS are not supported.
+
+- **One copy.** The daemon keeps one copy of a collection and has no way back to an older one. A file that decays while the keyring is locked ends as `stopped`, and no command repairs it. Real secrets need that recovery first ([ADR 0008](adr/0008-gates-for-real-secrets.md)).
+- **A window of some microseconds.** A file that another program puts there between the steps 3 and 6 is written over. Only a program that ignores the lock can do this.
+- **The lock.** One program holds the data directory with `flock` on the directory itself. The daemon holds it from its start to its end. `cifra init`, `change-password` and `verify --repair` then answer `in use`.
+- **Mixed versions.** A `cifra` from before this lock used the file `lock`, and does not see the daemon. Use both programs of one build.
+
+## The states at the start
+
+| The directory holds | The collection `login` |
+| --- | --- |
+| Nothing | Locked and empty. An unlock answers `no store`. |
+| A usable key file and a whole `login.collection` | Locked |
+| A usable key file, and `login.collection` refused or missing | Stopped |
+| `login.collection` and no usable key file | Stopped |
+
+- An unlock looks at the directory again. It opens a stopped collection whose good file came back.
+- A collection whose MAC fails at the unlock is stopped too.
+- The daemon creates no store and writes no key file. It makes only the empty directory.
+
+## Why a stopped collection answers an error
+
+A client must never take a fault for an empty keyring. Chromium makes a new key after two empty searches, and its old data is then lost.
+
+So a stopped `login` is not in `Collections`. Each call that would reach it answers `org.freedesktop.DBus.Error.IOError` with `stopped: run cifra status`. `SearchItems` and `GetSecrets` of the service and `ReadAlias` of `default` do the same.
+
+The sources of the clients show the effect:
+
+- Chromium ends in a failure at `ReadAlias`, and makes no key (`freedesktop_secret_key_provider.cc`).
+- libsecret gives the error to its caller. It creates a collection only after `NoSuchObject` and two similar errors (`secret-methods.c`).
+- Git prints `lookup failed` and asks the user (`git-credential-libsecret.c`).

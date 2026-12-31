@@ -5,7 +5,7 @@ This document states what the finished daemon protects and what it does not. The
 ## Protected
 
 - **Secrets on the disk.** A person with a stolen disk, a leaked backup or another account needs the login password. Argon2id makes each guess expensive.
-- **Secrets in a crash.** After a crash, a power loss or a full disk, a store holds its old state or its new state.
+- **Secrets in a crash.** After a crash, a power loss or a full disk, a store holds its old state or its new state. This holds for ext4, btrfs and XFS under [three assumptions](durability.md#limits-of-the-claim).
 - **Secrets in the daemon.** They stay out of its logs, its arguments and its core dumps. The keys stay out of swap within the memory lock limit of the process.
 
 ## Not protected
@@ -28,4 +28,5 @@ This document states what the finished daemon protects and what it does not. The
 - A crash or a failed write during a password change can leave the old key slot in `keys.copy`. `cifra verify --repair` removes it.
 - Two items with an equal attribute have an equal hash in the file.
 - Nothing authenticates the view of a locked collection. The unlock finds a changed file.
+- A locked item answers an empty label and no attributes. Its path, its times and the result of a search stay open to each program of the user.
 - An attacker can make a key slot that opens under two chosen passwords. The program gives one answer for such a slot and for a wrong password. The time differs by one short computation. Only a program on the same machine can measure that, and it can ask the open daemon for each secret anyway.
