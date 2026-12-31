@@ -19,7 +19,7 @@ from pathlib import Path
 
 import store_reader
 from durable import CIFRA, PASSWORD, DurableTest, path_of
-from harness import LOGIN, DaemonTest
+from harness import LOGIN, DaemonTest, receive
 
 NEW = b"synthetic-new"
 MISTYPED = b"synthetic-mistyped"
@@ -356,7 +356,7 @@ class StalePasswordTest(LoginTest):
                 connection.connect(str(self.runtime_directory / "control"))
                 head = b"CFCT\x01\x06" + len(payload).to_bytes(4, "little")
                 connection.sendall(head + payload)
-                self.assertEqual(connection.recv(10), b"CFCT\x01\x07\0\0\0\0")
+                self.assertEqual(receive(connection, HEAD), b"CFCT\x01\x07\0\0\0\0")
 
         self.assert_alive()
 
@@ -617,7 +617,7 @@ class SlowLoginTest(LoginTest):
         self.assert_end(first, 1)
         one_hash = time.monotonic() - start
         for other in others:
-            self.assertEqual(other.recv(HEAD, socket.MSG_WAITALL)[5], SUPERSEDED)
+            self.assertEqual(receive(other, HEAD)[5], SUPERSEDED)
 
         self.assertLess(time.monotonic() - start, 3 * one_hash)
         self.assert_locked(True)
@@ -637,7 +637,7 @@ class SlowLoginTest(LoginTest):
 
         # A manual unlock gets this answer only while the first hash runs.
         manual = self.connect_login(MISTYPED, UNLOCK)
-        self.assertEqual(manual.recv(HEAD, socket.MSG_WAITALL)[5], BUSY)
+        self.assertEqual(receive(manual, HEAD)[5], BUSY)
 
         person = self.send("unlock", PASSWORD)
         self.assert_end(first, 5)
@@ -657,7 +657,7 @@ class SlowLoginTest(LoginTest):
         self.assertEqual(self.report()["last unlock"], "none")
         # A manual unlock does not wait, so it shows that no hash runs.
         manual = self.connect_login(PASSWORD, UNLOCK)
-        self.assertEqual(manual.recv(HEAD, socket.MSG_WAITALL)[5], 0)
+        self.assertEqual(receive(manual, HEAD)[5], 0)
 
 
 class LongWaitTest(LoginTest):
@@ -669,7 +669,7 @@ class LongWaitTest(LoginTest):
     def test_a_login_waits_no_longer_than_its_helper(self) -> None:
         # The wrong password needs one hash each time. All of them need more than 20 seconds.
         logins = [self.connect_login(MISTYPED) for _ in range(15)]
-        codes = [login.recv(HEAD, socket.MSG_WAITALL)[5] for login in logins]
+        codes = [receive(login, HEAD)[5] for login in logins]
         self.assertIn(STALE, codes)
         self.assertIn(BUSY, codes)
         self.log_in(PASSWORD)
@@ -693,7 +693,7 @@ class BusyTest(DaemonTest):
         connection, _ = self.listener.accept()
         with connection:
             connection.settimeout(10)
-            request = connection.recv(10 + len(NEW), socket.MSG_WAITALL)
+            request = receive(connection, HEAD + len(NEW))
             connection.sendall(b"CFCT\x01" + bytes([code]) + b"\0\0\0\0")
 
         return request

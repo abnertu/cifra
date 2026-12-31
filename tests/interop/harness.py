@@ -9,6 +9,7 @@ import hmac
 import os
 import secrets
 import shlex
+import socket
 import subprocess
 import tempfile
 import time
@@ -55,6 +56,18 @@ GENERATOR = 2
 # The bus of the README. Only the place of its socket differs.
 BUS = Path(__file__).with_name("bus.conf").read_text()
 ANY_SOCKET = "unix:dir=/tmp"
+
+
+def receive(connection: socket.socket, size: int) -> bytes:
+    """Read `size` bytes, or fewer when the other side ends.
+
+    A socket with a timeout ignores `MSG_WAITALL`, and a frame can arrive in parts.
+    """
+    data = b""
+    while len(data) < size and (part := connection.recv(size - len(data))):
+        data += part
+
+    return data
 
 
 class RemoteError(Exception):

@@ -42,6 +42,7 @@ from harness import (
     DaemonTest,
     RemoteError,
     Session,
+    receive,
 )
 from jeepney import DBusAddress, new_method_call
 from jeepney.bus_messages import message_bus
@@ -478,7 +479,7 @@ class ListenerTest(UnitTest):
             client.connect(str(self.path))
             client.sendall(b"CFCT\x01\x01" + bytes(4))
             self.start()
-            self.assertEqual(client.recv(6, socket.MSG_WAITALL), b"CFCT\x01\x00")
+            self.assertEqual(receive(client, 6), b"CFCT\x01\x00")
 
         self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", True))
         self.assertEqual(self.path.stat().st_ino, socket_file.st_ino)
@@ -680,6 +681,15 @@ class ControlTest(DurableTest):
 
         self.assertAlmostEqual(time.monotonic() - start, 10, delta=2)
 
+    def test_a_request_can_arrive_in_parts(self) -> None:
+        connection = self.dial()
+        for byte in b"CFCT\x01\x02" + len(PASSWORD).to_bytes(4, "little") + PASSWORD:
+            connection.sendall(bytes([byte]))
+            time.sleep(0.02)
+
+        self.assertEqual(receive(connection, 6), b"CFCT\x01\x00")
+        self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", False))
+
     def test_a_bad_request_gets_an_answer(self) -> None:
         for request in (
             b"XFCT\x01\x01\0\0\0\0",
@@ -693,7 +703,7 @@ class ControlTest(DurableTest):
             with self.subTest(request):
                 connection = self.dial()
                 connection.sendall(request)
-                self.assertEqual(connection.recv(10), b"CFCT\x01\x07\0\0\0\0")
+                self.assertEqual(receive(connection, 10), b"CFCT\x01\x07\0\0\0\0")
 
         self.assert_alive()
 
