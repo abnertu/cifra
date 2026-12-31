@@ -161,6 +161,8 @@ struct State {
     /// The names whose read gives `EIO`.
     bad: BTreeSet<String>,
     moved: bool,
+    /// The bytes that all files can have together.
+    room: Option<usize>,
 }
 
 impl State {
@@ -194,7 +196,9 @@ impl State {
 
     /// Count a call for a file.
     fn call_for(&mut self, name: &'static str, file: &str) -> Result<(), Errno> {
-        self.in_history = file.contains(".history.") || file.contains(".collection.p");
+        self.in_history = [".history.", ".collection.prev", ".collection.snapshot."]
+            .iter()
+            .any(|part| file.contains(part));
 
         self.call(name)
     }
@@ -315,6 +319,12 @@ impl FaultFs {
         self.state().moved = false;
     }
 
+    /// Leave room for this many more bytes. A write that needs more gets `ENOSPC`.
+    pub fn leave_room(&self, bytes: usize) {
+        let used: usize = self.files().values().map(Vec::len).sum();
+        self.state().room = Some(used + bytes);
+    }
+
     /// Another program gives the path to another directory.
     pub fn move_away(&self) {
         self.state().moved = true;
@@ -402,6 +412,8 @@ impl Vfs for FaultFs {
 
     fn list(&self) -> Result<Vec<Vec<u8>>, Errno> {
         let mut state = self.state();
+        // A new store lists its empty directory, and a change lists the history.
+        state.in_history = !state.disk.live.is_empty();
         state.call("list")?;
 
         Ok(state
@@ -434,6 +446,11 @@ impl NewFile for Handle {
         let mut state = self.directory.state();
         let place = state.before.as_ref().map_or(0, Vec::len);
         state.call("write")?;
+        let used: usize = state.disk.files().values().map(Vec::len).sum();
+        if state.room.is_some_and(|room| used + bytes.len() > room) {
+            return Err(Errno::NOSPC);
+        }
+
         let count = match state.fault {
             Some(Fault::Short(at, _)) if at == place => bytes.len() / 2,
             _ => bytes.len(),

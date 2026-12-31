@@ -17,7 +17,7 @@ One task owns the keyring. It does these steps for one change, and no other call
 1. Compare the path of the data directory with the open directory. Refuse with `changed` when they differ.
 2. Build the changed collection as a copy, and encode it. Read the bytes with the reader of the format.
 3. Read [the files on the disk](#the-files-on-the-disk), and compare them with the state in memory.
-4. Write the bytes of the current file to `<file>.prev` ([The history](#the-history)).
+4. Write the bytes of the current file to `<file>.prev`, and on a new day to a snapshot ([The history](#the-history)).
 5. Create `.<file>.new`, write each byte and sync the file.
 6. Rename it over the current file.
 7. Sync the directory.
@@ -79,7 +79,17 @@ On a disk that hangs, a stop waits for the disk too, because one thread does all
 - A failure in step 4 removes the temporary file and does not fail the change. `cifra status` shows `history: failed` with the kind until a change keeps its older file.
 - An unlock does not read it. So a broken older file stops no unlock. `cifra status` and `cifra verify` name it.
 
-An older file still holds an item that a change removed.
+`<name>.collection.snapshot.<generation>` is the last file of a day, also a copy.
+
+- The first change on another UTC day writes it, before `.prev`. The day of a file is in its header, at the last change.
+- 7 whole snapshots stay, those with the highest generations. A change that wrote one removes the others, after the sync of the directory.
+- A refused snapshot does not count, and Cifra never removes it. `cifra status` and `cifra verify` report it.
+- A snapshot can fail, or a crash can come between it and the change. The first change after an unlock or after a fault then makes it from `.prev`, and syncs the directory before it replaces `.prev`.
+- On a full disk, the change removes a snapshot that it wrote and tries again. The history never takes the room of a change.
+
+The first change after an unlock reads the header of each older file. Its own generation goes above all of them, so two files with different content never share a generation. This matters after a person put an old file back.
+
+An older file still holds an item that a change removed. The last snapshot goes after changes on 7 more days.
 
 ### When a step fails
 

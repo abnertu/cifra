@@ -60,6 +60,7 @@ keys: whole (generation <g>, <n> slots) | refused (<reason>) | missing
 keys.copy: same | differs | refused (<reason>) | missing
 <name>.collection: locked | open | stopped (<reason>) | not served
 <name>.collection.prev: whole | above the current file | refused (<reason>)
+<name>.collection.snapshot.<generation>: the same states
 last write: none | ok | failed (<kind>) | not durable
 history: ok | failed (<kind>)
 healed: no | yes

@@ -32,6 +32,14 @@ Each change first writes the bytes of the current file to `<name>.collection.pre
 
 It is a copy with a sync of its own, and no hard link. A link would give one file two names, so one bad block would take both. It would also change the ctime, which tells decay from a change by a program.
 
+### Keep the last file of 7 days
+
+`.prev` holds one step. A person can find a wrong change days later, after many more changes.
+
+The first change on another UTC day keeps the file before it as a snapshot. A day counts as another one when it differs, and not only when it is later. So a clock that ran ahead once does not stop the snapshots for years.
+
+The names carry the generation and not the date, because only the generation grows with each change.
+
 ### A fault of the history stops no change
 
 A person who stores a password needs that change more than an older file. The daemon reports the fault, and the next change tries again.
@@ -40,8 +48,9 @@ A heal keeps nothing. The daemon has no checked bytes of the file that the disk 
 
 ## Consequences
 
-- A change writes two whole files and syncs three times.
-- The directory needs room for the current file, the older one and a new one.
+- A change writes two whole files and syncs three times. The first one of a day writes a third file.
+- The first change after an unlock reads each older file.
+- The directory needs room for 10 files of the size of the collection: 7 snapshots, `.prev`, the current file and a new one.
 - A lost `keys.copy` beside a foreign `keys` gets the bytes of the memory. They can hold a removed password.
 - A change still needs a key file that a reader would choose. Otherwise it is refused, as in ADR 0012.
 - Nothing helps when both files decay while the keyring is locked.

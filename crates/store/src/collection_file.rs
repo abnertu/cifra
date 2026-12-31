@@ -456,6 +456,8 @@ impl<'a> CollectionFile<'a> {
             }),
             replaced: false,
             restored: false,
+            floor: 0,
+            history_pending: true,
         };
         for item in &collection.state.items {
             let meta = collection.open_meta(item)?;
@@ -489,6 +491,12 @@ impl<'a> CollectionFile<'a> {
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.header.generation
+    }
+
+    /// The seconds since 1970 at the last change.
+    #[must_use]
+    pub fn modified(&self) -> u64 {
+        self.header.modified
     }
 
     /// The checksum, which tells two states of a file apart.
@@ -555,6 +563,10 @@ pub struct Collection {
     replaced: bool,
     /// Whether a key file came back since the last write that told so.
     restored: bool,
+    /// The highest generation of the older files, as the first change found them.
+    floor: u64,
+    /// Whether no change since the unlock left a complete history.
+    history_pending: bool,
 }
 
 /// What a change alters. A copy is cheap, because the copies share the sealed parts.
@@ -612,6 +624,8 @@ impl Collection {
             source: None,
             replaced: false,
             restored: false,
+            floor: 0,
+            history_pending: true,
         })
     }
 
@@ -648,6 +662,10 @@ impl Collection {
 
     pub(crate) fn file_id(&self) -> u64 {
         self.state.header.file_id
+    }
+
+    pub(crate) fn store_id(&self) -> &[u8; STORE_ID] {
+        &self.state.header.store_id
     }
 
     /// The files that the collection came from. `None` before the first write.
@@ -688,6 +706,20 @@ impl Collection {
         }
     }
 
+    /// Whether the next change must look at each older file.
+    pub(crate) fn is_history_pending(&self) -> bool {
+        self.history_pending
+    }
+
+    pub(crate) fn set_history_pending(&mut self, is_pending: bool) {
+        self.history_pending = is_pending;
+    }
+
+    /// Make the next generation go above this one.
+    pub(crate) fn raise_floor(&mut self, generation: u64) {
+        self.floor = self.floor.max(generation);
+    }
+
     /// Whether a key file came back since the last call.
     pub(crate) fn take_restored(&mut self) -> bool {
         mem::take(&mut self.restored)
@@ -695,7 +727,7 @@ impl Collection {
 
     /// Record that `bytes` of [`Collection::encode`] are the file now.
     pub(crate) fn set_written(&mut self, bytes: &[u8], stamp: Option<Stamp>) {
-        self.state.header.generation = self.state.header.generation.saturating_add(1);
+        self.state.header.generation = self.after_all().saturating_add(1);
         let keys = self.source.take().and_then(|source| source.keys);
         self.source = bytes.last_chunk().map(|checksum| Source {
             checksum: *checksum,
@@ -938,8 +970,13 @@ impl Collection {
         Ok(bytes)
     }
 
+    /// The highest generation of the file and of its history.
+    fn after_all(&self) -> u64 {
+        self.state.header.generation.max(self.floor)
+    }
+
     fn next_generation(&self) -> Result<u64, Failure> {
-        let next = self.state.header.generation.saturating_add(1);
+        let next = self.after_all().saturating_add(1);
         if next > limits::COUNTER {
             return Err(Failure::Limit("the last generation is reached"));
         }

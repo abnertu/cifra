@@ -10,6 +10,7 @@ use cifra_crypto::{Cost, Guarded, MasterKey};
 use rustix::io::Errno;
 
 use crate::error::Error;
+use crate::history::Older;
 use crate::vfs::{Found, NewFile, RealFs, Stamp, Vfs};
 use crate::{
     Change, Collection, CollectionFile, KeyFile, LockedView, Reason, collection_file, envelope,
@@ -622,7 +623,7 @@ impl Store {
 
     /// Read a file up to its cap. `None` when it does not exist, and a reason when its form
     /// alone refuses it or a damaged disk or its mode keeps it closed.
-    fn read(
+    pub(crate) fn read(
         &self,
         name: &str,
         magic: [u8; 8],
@@ -699,8 +700,8 @@ enum Current {
     New,
     /// The disk lost the file.
     Lost,
-    /// The file is the same. These are its bytes.
-    Same(Vec<u8>),
+    /// The file is the same.
+    Same(Older),
 }
 
 /// A file that is in place.
@@ -918,20 +919,40 @@ impl Held {
 
     fn try_write(&self, collection: &mut Collection) -> Result<Written, Error> {
         let file = format!("{}{SUFFIX}", collection.name());
-        let bytes = collection
-            .encode()
-            .map_err(|failure| Error::of_file(&file, failure))?;
         self.require_place()?;
         self.write_back_keys(collection)?;
         let current = self.compare(&file, collection)?;
+        let is_first = collection.is_history_pending();
+        let floor = match &current {
+            Current::Same(_) | Current::Lost if is_first => self.highest_generation(collection),
+            _ => Ok(0),
+        };
+        let floor = floor.map(|floor| collection.raise_floor(floor));
+
+        let bytes = collection
+            .encode()
+            .map_err(|failure| Error::of_file(&file, failure))?;
         // A lost file has no checked bytes, and must not take the place of a good older one.
-        let history = match &current {
-            Current::Same(old) => Some(self.keep(&file, old)),
+        let mut kept = match &current {
+            Current::Same(old) => Some(self.keep(&file, old, collection, is_first)),
             Current::New | Current::Lost => None,
         };
-        let Replaced { durable, stamp } = self.replace(&file, &bytes)?;
+        let mut replaced = self.replace(&file, &bytes);
+        while let (Err(error), Some(kept)) = (&replaced, &mut kept)
+            && self.drop_snapshot(kept, error)
+        {
+            // When this fails too, the first error is the one that tells the reason.
+            replaced = self.replace(&file, &bytes).or(replaced);
+        }
+
+        let Replaced { durable, stamp } = replaced?;
         // The file is in place also when its directory is not durable.
         collection.set_written(&bytes, stamp);
+        let is_durable = durable.is_ok();
+        let history = kept.map(|kept| floor.and(self.finish(kept, collection, is_durable)));
+        if let Some(history) = &history {
+            collection.set_history_pending(history.is_err());
+        }
 
         Ok(Written {
             healed: collection.take_restored() || matches!(current, Current::Lost),
@@ -1064,13 +1085,19 @@ impl Held {
         }
 
         match CollectionFile::parse(&bytes) {
-            Ok(there) if there.checksum() == source.checksum => {}
-            // This store wrote the file, so also a later version in it is a decay.
-            Err(_) if untouched => return Ok(Current::Lost),
-            _ => return Err(Error::Changed),
-        }
+            Ok(there) if there.checksum() == source.checksum => {
+                let (generation, modified) = (there.generation(), there.modified());
 
-        Ok(Current::Same(bytes))
+                Ok(Current::Same(Older {
+                    bytes,
+                    generation,
+                    modified,
+                }))
+            }
+            // This store wrote the file, so also a later version in it is a decay.
+            Err(_) if untouched => Ok(Current::Lost),
+            _ => Err(Error::Changed),
+        }
     }
 
     /// Read the pair again under the lock. Returns the state of the file that was not used.

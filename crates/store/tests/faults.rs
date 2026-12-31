@@ -13,8 +13,8 @@ mod tests {
 
     use cifra_crypto::{Cost, Guarded, SecretBytes};
     use cifra_store::{
-        Change, Collection, CollectionFile, Error, FileState, Held, KeyFile, Meta, Reason, Secret,
-        Store, Unlocked,
+        Applied, Change, Collection, CollectionFile, Error, FileState, Held, KeyFile, Meta, Reason,
+        Secret, Store, Unlocked,
     };
     use rustix::io::Errno;
 
@@ -22,6 +22,7 @@ mod tests {
 
     const TIME: u64 = 1_767_225_600;
     const LOGIN: &str = "login.collection";
+    const DAY: u64 = 86_400;
     const PREV: &str = "login.collection.prev";
     const KEY_FILES: [&str; 2] = ["keys", "keys.copy"];
 
@@ -177,10 +178,18 @@ mod tests {
                 match &result {
                     // A count alone is no fault. Each other success hides one.
                     Ok(()) => assert!(
-                        failed.iter().all(|call| is_survived(*call)),
-                        "{fault:?} at {failed:?} is hidden"
+                        failed
+                            .iter()
+                            .chain(&failed_history)
+                            .all(|call| is_survived(*call)),
+                        "{fault:?} at {failed:?} and {failed_history:?} is hidden"
                     ),
-                    Err(error) => assert_names(error, &failed),
+                    // The fault of a change counts more than one of its history.
+                    Err(error) => {
+                        let is_history = !failed_history.is_empty()
+                            && failed.iter().all(|call| is_survived(*call));
+                        assert_names(error, if is_history { &failed_history } else { &failed });
+                    }
                 }
 
                 // A cleanup that failed too leaves its file for the next write.
@@ -232,7 +241,8 @@ mod tests {
             "sync directory" => "not durable",
             call => panic!("{call}"),
         };
-        assert!(text.contains(step), "{failed:?}: {text}");
+        let is_prune = call == "unlink" && text.contains("remove an old snapshot");
+        assert!(text.contains(step) || is_prune, "{failed:?}: {text}");
         let reason = std::io::Error::from(errno).to_string();
         assert!(text.contains(&reason), "{failed:?}: {text}");
     }
@@ -256,10 +266,55 @@ mod tests {
         assert_eq!(files["keys"], files["keys.copy"]);
     }
 
-    /// The file before the last change is whole, and not newer than the current one.
+    fn generation(files: &Files, name: &str) -> u64 {
+        CollectionFile::parse(&files[name]).unwrap().generation()
+    }
+
+    fn snapshot(generation: u64) -> String {
+        format!("{LOGIN}.snapshot.{generation}")
+    }
+
+    /// The generations of the snapshots. Each one is whole.
+    fn snapshots(files: &Files) -> BTreeSet<u64> {
+        files
+            .keys()
+            .filter(|name| name.contains(".snapshot."))
+            .map(|name| {
+                let found = generation(files, name);
+                assert_eq!(*name, snapshot(found));
+
+                found
+            })
+            .collect()
+    }
+
+    /// Each older file is whole, and not newer than the current one.
     fn assert_history(files: &Files) {
-        let generation = |name: &str| CollectionFile::parse(&files[name]).unwrap().generation();
-        assert!(generation(PREV) <= generation(LOGIN));
+        let newest = generation(files, LOGIN);
+        assert!(generation(files, PREV) <= newest);
+        assert!(snapshots(files).iter().all(|found| *found <= newest));
+    }
+
+    /// Set the label to what it is, on this day.
+    fn touch(store: &Held, login: &mut Collection, time: u64) -> Applied {
+        let applied = store.apply(login, Change::Label("Login"), time).unwrap();
+        assert!(applied.durable.is_ok());
+
+        applied
+    }
+
+    /// The store of [`new_store`] after one change on each of the next days.
+    fn after_days(days: u64) -> (Files, Unlocked) {
+        let (files, unlocked) = new_store();
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        let mut login = store.collection("login", &unlocked).unwrap();
+        for day in 1..=days {
+            let history = touch(&store, &mut login, TIME + day * DAY).history;
+            assert!(matches!(history, Some(Ok(()))));
+        }
+
+        (directory.files(), unlocked)
     }
 
     /// The five changes, each with the content that it leaves.
@@ -286,10 +341,7 @@ mod tests {
 
     /// Make one change, and take a change that is not durable as an error.
     fn apply(store: &Held, login: &mut Collection, change: ChangeOf) -> Result<(), Error> {
-        let (meta, secret) = (meta("third"), secret("third"));
-        let applied = store.apply(login, change(&meta, &secret), TIME)?;
-
-        applied.durable.map_err(Error::NotDurable)
+        apply_all(store, login, &mut Outcome::default(), change, TIME)
     }
 
     fn change_password(store: &Held, unlocked: &Unlocked) -> Result<(), Error> {
@@ -312,30 +364,45 @@ mod tests {
     #[test]
     fn crash_at_each_point_of_a_change() {
         let (files, unlocked) = new_store();
-        let before = read_login(&files, &unlocked);
+        crash_each_change(&files, &unlocked, TIME);
+    }
+
+    #[test]
+    fn crash_at_each_point_of_a_change_with_history() {
+        let (files, unlocked) = after_days(8);
+        assert_eq!(snapshots(&files).len(), 7);
+        crash_each_change(&files, &unlocked, TIME + 9 * DAY);
+    }
+
+    /// Crash each change, and crash the change after the crash too.
+    fn crash_each_change(files: &Files, unlocked: &Unlocked, time: u64) {
+        let before = read_login(files, unlocked);
+        let old = snapshots(files);
+        let is_new_day = !old.is_empty();
         for (change, after) in each_change(&before) {
             let check = |state: &Files, returned: bool| {
                 assert_whole(state);
                 assert_history(state);
+                assert!(snapshots(state).len() >= old.len());
                 // The open key file reads the state, so no state needs a hash.
                 assert_eq!(state["keys"], files["keys"]);
                 assert_equal_key_files(state);
-                let found = read_login(state, &unlocked);
+                let found = read_login(state, unlocked);
                 assert!(found == after || (found == before && !returned));
 
                 found
             };
             let go_on = |store: &Held, found: &Content| {
-                let mut login = store.collection("login", &unlocked)?;
+                let mut login = store.collection("login", unlocked)?;
                 if *found == before {
-                    return apply(store, &mut login, change);
+                    return apply_all(store, &mut login, &mut Outcome::default(), change, time);
                 }
 
                 // The change is there already, and the store still takes a write.
                 store.write_collection(&mut login)
             };
             crash(
-                &files,
+                files,
                 |store| go_on(store, &before),
                 |state, returned| {
                     let found = check(state, returned);
@@ -348,8 +415,15 @@ mod tests {
                             let directory = FaultFs::with(state);
                             go_on(&hold(&directory), &found).unwrap();
                             let rest = directory.files();
-                            assert!(read_login(&rest, &unlocked) == after);
+                            assert!(read_login(&rest, unlocked) == after);
                             assert!(rest.keys().all(|name| !name.starts_with('.')));
+                            // A power loss can keep the change and neither older file of it.
+                            let is_there = state.iter().any(|(name, bytes)| {
+                                !name.starts_with('.') && *bytes == files[LOGIN]
+                            });
+                            if is_new_day && is_there {
+                                assert!(rest[&snapshot(generation(files, LOGIN))] == files[LOGIN]);
+                            }
                         },
                     );
                 },
@@ -468,32 +542,50 @@ mod tests {
         let (meta, secret) = (meta("third"), secret("third"));
         let applied = store.apply(login, change(&meta, &secret), time)?;
         outcome.is_done = true;
-        outcome.is_kept = applied.history.map(|kept| kept.is_ok());
+        outcome.is_kept = applied.history.as_ref().map(Result::is_ok);
 
-        applied.durable.map_err(Error::NotDurable)
+        applied.durable.map_err(Error::NotDurable)?;
+
+        applied.history.unwrap_or(Ok(()))
     }
 
     #[test]
     fn fault_at_each_point_of_a_change() {
         let (files, unlocked) = new_store();
-        let before = read_login(&files, &unlocked);
+        fail_each_change(&files, &unlocked, TIME);
+    }
+
+    #[test]
+    fn fault_at_each_point_of_a_change_with_history() {
+        let (files, unlocked) = after_days(8);
+        fail_each_change(&files, &unlocked, TIME + 9 * DAY);
+    }
+
+    fn fail_each_change(files: &Files, unlocked: &Unlocked, time: u64) {
+        let before = read_login(files, unlocked);
+        let is_new_day = !snapshots(files).is_empty();
+        let kept = snapshot(generation(files, LOGIN));
         for (change, after) in each_change(&before) {
             fail(
-                &files,
+                files,
                 |store| {
                     (
-                        store.collection("login", &unlocked).unwrap(),
+                        store.collection("login", unlocked).unwrap(),
                         Outcome::default(),
                     )
                 },
-                |store, (login, outcome)| apply_all(store, login, outcome, change, TIME),
+                |store, (login, outcome)| apply_all(store, login, outcome, change, time),
                 |directory, (mut login, outcome), result| {
                     let now = directory.files();
                     assert_history(&now);
                     if outcome.is_done {
                         assert!(content(&login) == after);
                         // A fault of the history stops no change, and shows in its result.
-                        assert_eq!(outcome.is_kept == Some(true), now[PREV] == files[LOGIN]);
+                        if outcome.is_kept == Some(true) {
+                            assert!(now[PREV] == files[LOGIN]);
+                            // A snapshot that one read did not give is not counted, and stays.
+                            assert!(snapshots(&now).len() <= snapshots(files).len() + 1);
+                        }
                     } else {
                         assert!(content(&login) == before);
                         for name in KEY_FILES.into_iter().chain([LOGIN]) {
@@ -504,9 +596,16 @@ mod tests {
                     }
 
                     assert!(content(&login) == after);
-                    assert!(read_login(&directory.files(), &unlocked) == after);
+                    assert!(read_login(&directory.files(), unlocked) == after);
                     if result.is_ok() {
-                        assert_durable(directory, |state| read_login(state, &unlocked) == after);
+                        assert_durable(directory, |state| read_login(state, unlocked) == after);
+                    }
+
+                    // The next change makes a snapshot that failed.
+                    if is_new_day && outcome.is_kept.is_some() {
+                        let next = touch(&hold(directory), &mut login, time);
+                        assert!(matches!(next.history, Some(Ok(()))));
+                        assert!(directory.files()[&kept] == files[LOGIN]);
                     }
                 },
             );
@@ -516,7 +615,7 @@ mod tests {
     #[test]
     fn prev_has_the_bytes_before_a_change() {
         let (files, unlocked) = new_store();
-        let later = TIME + 86_400;
+        let later = TIME + DAY;
         let directory = FaultFs::with(&files);
         let store = hold(&directory);
         let mut login = store.collection("login", &unlocked).unwrap();
@@ -547,6 +646,150 @@ mod tests {
             let found = directory.files();
             expected.insert(LOGIN.to_owned(), found[LOGIN].clone());
             assert!(found == expected);
+        }
+    }
+
+    #[test]
+    fn snapshots_of_ten_days() {
+        let (files, unlocked) = new_store();
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        let mut login = store.collection("login", &unlocked).unwrap();
+        // No checksum of this one holds, so it is no snapshot that counts.
+        directory.put(&snapshot(1), b"broken");
+        let mut last = Vec::new();
+        for day in 1..=10 {
+            last.push(directory.files()[LOGIN].clone());
+            // Each of the changes of a day but the last one leaves no snapshot.
+            for hour in 0..3 {
+                touch(&store, &mut login, TIME + day * DAY + hour * 3600);
+            }
+        }
+
+        let mut found = directory.files();
+        assert!(found.remove(&snapshot(1)).unwrap() == b"broken");
+        found.retain(|name, _| name.contains(".snapshot."));
+        let found: Vec<_> = snapshots(&found)
+            .into_iter()
+            .map(|number| found[&snapshot(number)].clone())
+            .collect();
+        assert!(found == last[3..]);
+    }
+
+    #[test]
+    fn a_clock_ahead_stops_no_snapshot() {
+        let (files, unlocked) = new_store();
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        let mut login = store.collection("login", &unlocked).unwrap();
+        for day in [4000, 1, 2, 3] {
+            let last = directory.files()[LOGIN].clone();
+            touch(&store, &mut login, TIME + day * DAY);
+            let name = snapshot(login.generation() - 1);
+            assert!(directory.files()[&name] == last, "day {day}");
+        }
+    }
+
+    #[test]
+    fn a_failed_snapshot_comes_later() {
+        let (files, unlocked) = new_store();
+        // The second try is by the same daemon, or by one that opened the store after a crash.
+        for is_new_daemon in [false, true] {
+            let directory = FaultFs::with(&files);
+            let store = hold(&directory);
+            let mut login = store.collection("login", &unlocked).unwrap();
+            touch(&store, &mut login, TIME);
+            let last = directory.files()[LOGIN].clone();
+            let name = snapshot(login.generation());
+            // The second fault must not replace `.prev`, which alone has this generation then.
+            for _ in 0..2 {
+                directory.arm(Some(Fault::Next("create", Errno::IO)));
+                let failed = touch(&store, &mut login, TIME + DAY).history;
+                assert!(matches!(failed, Some(Err(Error::Io { .. }))));
+                assert!(!directory.files().contains_key(&name));
+                assert!(directory.files()[PREV] == last);
+            }
+
+            if is_new_daemon {
+                login = store.collection("login", &unlocked).unwrap();
+            }
+
+            // The older file is the only one with this generation, so a crash must not take it.
+            directory.arm(None);
+            assert!(matches!(
+                touch(&store, &mut login, TIME + DAY).history,
+                Some(Ok(()))
+            ));
+            assert!(directory.files()[&name] == last);
+            for disk in directory.before_each_call() {
+                for state in disk.after_power_loss() {
+                    let is_there = |name: &str| state.get(name) == Some(&last);
+                    assert!(is_there(PREV) || is_there(&name));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_old_file_gets_a_new_generation() {
+        let (mut files, unlocked) = after_days(8);
+        let old = files[&snapshot(*snapshots(&files).first().unwrap())].clone();
+        let highest = generation(&files, LOGIN) - 1;
+        // A person put an old file back. A later start sees it as the current one.
+        files.insert(LOGIN.to_owned(), old);
+        // Nothing authenticates this header, and it leaves no room for a next generation.
+        let mut full = files[PREV].clone();
+        let end = full.len() - 32;
+        full[34..42].copy_from_slice(&(u64::MAX - 1).to_le_bytes());
+        let sum = cifra_crypto::checksum(&full[..end]);
+        full[end..].copy_from_slice(&sum);
+        files.insert(snapshot(u64::MAX - 1), full);
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        let mut login = store.collection("login", &unlocked).unwrap();
+        for day in 20..23 {
+            let last = directory.files()[LOGIN].clone();
+            touch(&store, &mut login, TIME + day * DAY);
+            assert!(login.generation() > highest);
+            assert_eq!(generation(&directory.files(), LOGIN), login.generation());
+            let number = generation(&Files::from([(LOGIN.to_owned(), last.clone())]), LOGIN);
+            assert!(directory.files()[&snapshot(number)] == last);
+        }
+    }
+
+    #[test]
+    fn a_full_disk_takes_the_snapshot_and_not_the_change() {
+        let (files, unlocked) = after_days(2);
+        let mut failed = files.clone();
+        failed.remove(&snapshot(generation(&files, PREV))).unwrap();
+        let size = files[LOGIN].len();
+        let large = secret(&"x".repeat(size));
+        // The first change after a failed snapshot writes two of them.
+        for files in [files, failed] {
+            for change in [
+                Change::Label("Login"),
+                Change::Replace(1, None, Some(&large)),
+            ] {
+                let run = |room: usize| {
+                    let directory = FaultFs::with(&files);
+                    let store = hold(&directory);
+                    let mut login = store.collection("login", &unlocked).unwrap();
+                    directory.leave_room(room);
+                    let applied = store.apply(&mut login, change, TIME + 3 * DAY);
+
+                    (directory.files(), applied)
+                };
+                let (state, applied) = run(size * 10);
+                assert!(matches!(applied.unwrap().history, Some(Ok(()))));
+                let need = state[LOGIN].len();
+                for quarters in 0..=20 {
+                    let room = size * quarters / 4;
+                    let (state, applied) = run(room);
+                    assert_eq!(applied.is_ok(), room >= need, "{room}, {need}: {applied:?}");
+                    assert_history(&state);
+                    assert!(state.keys().all(|name| !name.starts_with('.')));
+                }
+            }
         }
     }
 

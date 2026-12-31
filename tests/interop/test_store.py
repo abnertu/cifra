@@ -471,7 +471,7 @@ class ChangePasswordTest(CommandTest):
 
         after = self.snapshot()
         self.assertEqual(after.keys(), before.keys())
-        for name in ("login.collection", "login.collection.prev"):
+        for name in before.keys() - {"keys", "keys.copy"}:
             self.assertEqual(after[name], before[name])
 
         self.assertEqual(after["keys.copy"], after["keys"])
@@ -502,7 +502,8 @@ class VerifyTest(CommandTest):
             whole,
             "keys: ok (generation 1, 1 slot)\nkeys.copy: same\n"
             "login.collection: ok (generation 2, 13 items)\n"
-            "login.collection.prev: ok (generation 1, 0 items)\n",
+            "login.collection.prev: ok (generation 1, 0 items)\n"
+            "login.collection.snapshot.1: ok (generation 1, 0 items)\n",
         )
         wrong = self.run_store("verify", text=b"wrong\n", status=5)
 

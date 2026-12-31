@@ -67,10 +67,12 @@ class SystemCallTest(DurableTest):
         calls = read_calls(trace)
         history, new = ".login.collection.history.new", ".login.collection.new"
         first = calls.index(next(call for call in calls if history in call[2]))
-        # The older file comes first, and one sync of the directory serves both names.
+        # The older files come first, and one sync of the directory serves each name. The
+        # synthetic items have an old date, so this change is the first one of a day.
         for start, names in (
-            (first, [history, "login.collection.prev"]),
-            (first + 4, [new, "login.collection"]),
+            (first, [history, "login.collection.snapshot.2"]),
+            (first + 4, [history, "login.collection.prev"]),
+            (first + 8, [new, "login.collection"]),
         ):
             create, write, sync, rename = calls[start : start + 4]
             self.assertEqual((create[0], create[2]), ("create", names[:1]))
@@ -79,7 +81,7 @@ class SystemCallTest(DurableTest):
             self.assertEqual((rename[0], rename[2]), ("renameat", names))
             directory = rename[1]
 
-        self.assertEqual(calls[first + 8][:2], ("fsync", directory))
+        self.assertEqual(calls[first + 12][:2], ("fsync", directory))
 
     def test_a_password_change(self) -> None:
         self.kill()
