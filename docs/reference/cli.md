@@ -2,6 +2,103 @@
 
 # Command line
 
+## operculum
+
+```text
+Make a store for secrets, check it, and change its password.
+
+Use synthetic secrets only. No part of the code has an independent audit.
+
+The store is the directory `operculum` in `$XDG_DATA_HOME`, or in `~/.local/share` without that variable. Each password is one line of standard input. A terminal does not show it.
+
+Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 5 for a wrong password, 6 when a file of the store is refused or `keys.copy` is not the same as `keys`.
+
+Usage: operculum <COMMAND>
+
+Commands:
+  init             Make a store with one password and the empty collection `login`
+  verify           Open each file of the store, and print its state
+  change-password  Replace a password. The first line of the input is the old one, the second line the new one
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+```
+
+### operculum init
+
+```text
+Make a store with one password and the empty collection `login`.
+
+The data directory must be absent or empty.
+
+Usage: operculum init [OPTIONS]
+
+Options:
+      --kdf-memory <MiB>
+          The memory of the password hash
+
+          [default: 256]
+
+      --kdf-passes <N>
+          The passes of the password hash over its memory
+
+          [default: 3]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### operculum verify
+
+```text
+Open each file of the store, and print its state.
+
+The output holds no label, no attribute and no secret.
+
+Usage: operculum verify [OPTIONS]
+
+Options:
+      --no-password
+          Read no password, and run only the checks that need none
+
+      --repair
+          Write the key file that opened over the other one, unless both are the same.
+
+          This writes nothing while the system cannot read `keys`, because the error can pass and `keys.copy` can be older. To use `keys.copy`, move `keys` away first.
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### operculum change-password
+
+```text
+Replace a password. The first line of the input is the old one, the second line the new one.
+
+The collections stay as they are. An old copy of the key file still opens with the old password.
+
+Usage: operculum change-password [OPTIONS]
+
+Options:
+      --kdf-memory <MiB>
+          The memory of the password hash
+
+          [default: 256]
+
+      --kdf-passes <N>
+          The passes of the password hash over its memory
+
+          [default: 3]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ## operculumd
 
 ```text

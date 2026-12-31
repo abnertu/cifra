@@ -4,7 +4,7 @@ A Secret Service provider for Linux desktop sessions without a desktop environme
 
 [![Validate](https://github.com/abnertu/operculum/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/abnertu/operculum/actions/workflows/validate.yml?query=branch%3Amain)
 
-**Not usable yet.** The daemon keeps its items in memory only, and no part of the code has an independent audit. It refuses the usual bus of a login session, `$XDG_RUNTIME_DIR/bus`. It does not know a login bus at another place, such as that of `dbus-launch`. Keep your secrets in [gnome-keyring](https://gitlab.gnome.org/GNOME/gnome-keyring) or [oo7](https://github.com/linux-credentials/oo7).
+**Not usable yet.** The daemon keeps its items in memory only, and no part of the code has an independent audit. It refuses the usual bus of a login session, `$XDG_RUNTIME_DIR/bus`. It does not know a login bus at another place, such as that of `dbus-launch`. The command `operculum` makes an encrypted store and checks it, but the daemon does not use that store yet. Keep your secrets in [gnome-keyring](https://gitlab.gnome.org/GNOME/gnome-keyring) or [oo7](https://github.com/linux-credentials/oo7).
 
 ## Goal
 
@@ -16,7 +16,7 @@ The project also teaches its subject. Each milestone adds [chapters with exercis
 
 ## Install
 
-Install [Nix](https://nixos.org/download/) with flakes, and build the daemon from a clone:
+Install [Nix](https://nixos.org/download/) with flakes, and build the programs from a clone:
 
 ```bash
 git clone https://github.com/abnertu/operculum
@@ -24,7 +24,7 @@ cd operculum
 nix build
 ```
 
-The build puts the daemon at `result/bin/operculumd` and installs nothing. With a current stable Rust, `cargo build --release` puts it at `target/release/operculumd`.
+The build puts `operculumd` and `operculum` into `result/bin` and installs nothing. With a current stable Rust and libsodium, `cargo build --release` puts them into `target/release`.
 
 ## Usage
 

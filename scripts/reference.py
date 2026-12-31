@@ -9,6 +9,7 @@ Exit status: 0 written or current, 1 stale.
 """
 
 import argparse
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -129,12 +130,31 @@ def dbus() -> str:
     return HEADER + "\n\n".join(parts) + "\n"
 
 
-def cli() -> str:
-    """The reference of the command line."""
-    program = DAEMON[0]
-    text = subprocess.run([program, "--help"], capture_output=True, text=True, check=True).stdout
+def read_help(*command: str) -> str:
+    """The section of a command, with what its `--help` prints."""
+    program, *names = command
+    result = subprocess.run([*command, "--help"], capture_output=True, text=True, check=True)
+    title = " ".join([Path(program).name, *names])
+    # The formatter of Markdown would remove the spaces that clap puts on empty lines.
+    text = "\n".join(line.rstrip() for line in result.stdout.rstrip().splitlines())
 
-    return f"{HEADER}# Command line\n\n## operculumd\n\n```text\n{text.rstrip()}\n```\n"
+    return f"{'#' * (len(names) + 2)} {title}\n\n```text\n{text}\n```"
+
+
+def cli() -> str:
+    """The reference of the command line. One build puts both programs into one directory."""
+    store = str(Path(DAEMON[0]).with_name("operculum"))
+    section = read_help(store)
+    _, _, commands = section.partition("\nCommands:\n")
+    names = re.findall(r"^  (\S+)", commands.partition("\n\n")[0], re.MULTILINE)
+    if not names:
+        raise SystemExit("operculum --help lists no command")
+
+    parts = ["# Command line", section]
+    parts += [read_help(store, name) for name in names if name != "help"]
+    parts.append(read_help(DAEMON[0]))
+
+    return HEADER + "\n\n".join(parts) + "\n"
 
 
 def main() -> int:
