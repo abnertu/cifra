@@ -11,7 +11,7 @@ check:
 # Format each file and apply the safe lint fixes. Run it in `nix develop`, or run `nix fmt`.
 fmt:
     cargo fmt --all
-    python3 scripts/blank-lines.py --fix docs/learn/examples scripts/arch_pin.py scripts/lab.py scripts/reference.py scripts/soak.py tests
+    python3 scripts/blank-lines.py --fix docs/learn/examples scripts/arch_pin.py scripts/gates.py scripts/lab.py scripts/reference.py scripts/soak.py tests
     ruff check --fix --exit-zero .
     ruff format .
     nixfmt flake.nix nix/*.nix

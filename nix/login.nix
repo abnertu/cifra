@@ -59,8 +59,9 @@ let
       };
     };
 
-  check =
-    name: module:
+  # `script` calls the subtests of tests/login with the object `vm`.
+  test =
+    name: script: module:
     pkgs.testers.runNixOSTest {
       name = "cifra-${name}";
       nodes.machine.imports = [
@@ -75,12 +76,70 @@ let
 
         sys.path.insert(0, "${tools.tests}")
 
-        import ${builtins.replaceStrings [ "-" ] [ "_" ] name} as subtests
         from vm import Vm
 
-        subtests.run(Vm(machine, ${builtins.toJSON tools}))
+        vm = Vm(machine, ${builtins.toJSON tools})
+        ${script}
       '';
     };
+  check =
+    name:
+    let
+      subtests = builtins.replaceStrings [ "-" ] [ "_" ] name;
+    in
+    test name "import ${subtests}; ${subtests}.run(vm)";
+
+  # The real compositor and the real lock screen. tty1 starts them without a password, as on a
+  # desktop that begins locked.
+  desktop = {
+    virtualisation = {
+      memorySize = lib.mkForce 2048;
+      cores = 2;
+      # Hyprland needs a kernel mode setting driver, and the default card has none.
+      qemu.options = [ "-vga none -device virtio-gpu-pci" ];
+    };
+    programs.hyprland.enable = true;
+    environment = {
+      systemPackages = [
+        pkgs.grim
+        pkgs.hyprlock
+      ];
+      etc = {
+        "lock/hyprland.conf".text = ''
+          exec-once = hyprlock --config /etc/lock/hyprlock.conf
+          misc {
+            disable_hyprland_logo = true
+            disable_splash_rendering = true
+          }
+          animations {
+            enabled = false
+          }
+        '';
+        # The subtests wait for this color, because the lock takes no key before.
+        "lock/hyprlock.conf".text = ''
+          background {
+            color = rgb(102030)
+          }
+          input-field {
+            size = 300, 50
+          }
+        '';
+      };
+    };
+    systemd.services."getty@tty1" = {
+      overrideStrategy = "asDropin";
+      serviceConfig = {
+        ExecStart = [
+          ""
+          "${pkgs.hyprland}/bin/Hyprland --config /etc/lock/hyprland.conf"
+        ];
+        User = "alice";
+        PAMName = "login";
+        UtmpMode = "user";
+        RestartSec = 2;
+      };
+    };
+  };
 in
 {
   # What `just arch-login` takes from Nix. The loader of Arch gives `pamtester` the PAM of Arch.
@@ -138,5 +197,19 @@ in
       linger = true;
       extraGroups = [ "wheel" ];
     };
+  };
+
+  # The two parts of one run of the workflow `Check the Lock Screen`. The control has no line of
+  # Cifra, so a failure there is none of Cifra.
+  lock-control = test "lock-control" "import lock_screen; lock_screen.control(vm)" {
+    imports = [ desktop ];
+    security.pam.services = {
+      hyprlock.text = "auth requisite pam_unix.so";
+      passwd.rules.password.cifra.enable = false;
+    };
+  };
+  lock-check = test "lock-check" "import lock_screen; lock_screen.run(vm)" {
+    imports = [ desktop ];
+    security.pam.services.hyprlock.text = "auth requisite pam_unix.so\n${pam.lock}";
   };
 }

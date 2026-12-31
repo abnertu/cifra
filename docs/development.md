@@ -61,6 +61,16 @@ The checks with a name that starts with `login` boot a NixOS machine with the pa
 - A new user manager is in the place of a restart, because a container cannot start the machine again.
 - `checks/arch.json` locks the image and the date of the packages. Run `python3 scripts/arch_pin.py update` in each commit that changes `flake.lock`. The workflow `Check Advisories` fails when the date is older than 60 days.
 
+## The check of the lock screen
+
+`nix build .#lock-control .#lock-check` types passwords into the real hyprlock in Hyprland. tty1 starts the compositor without a password, as on a desktop that begins locked. The control has no line of Cifra, so a failure there is none of Cifra.
+
+The workflow `Check the Lock Screen` runs both. Gate 4 of [ADR 0008](adr/0008-gates-for-real-secrets.md) counts its runs by hand on one commit:
+
+1. Start 28 runs with `gh workflow run check-lock-screen.yml --ref BRANCH`. The branch must stay at one commit.
+2. Never run one of them a second time. That starts the row again.
+3. Run `python3 scripts/gates.py --commit COMMIT --soak REPORT`. It prints both counts, and each fault with its class.
+
 ## CI
 
 The workflow `Validate` runs the flake checks and `just arch-login` for `x86_64-linux`. No runner checks `aarch64-linux`.

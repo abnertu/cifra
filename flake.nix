@@ -113,6 +113,9 @@
         # The paths that `just arch-login` gives to its container.
         arch-tools = (import ./nix/login.nix { inherit pkgs cifra fixture; }).archTools;
 
+        # The check of the lock screen. The workflow `Check the Lock Screen` runs both parts.
+        inherit (import ./nix/login.nix { inherit pkgs cifra fixture; }) lock-control lock-check;
+
         # The example program that fills a store for the interop tests. It is no part of the package.
         synthetic = cifra.overrideAttrs {
           pname = "cifra-synthetic";
@@ -284,6 +287,20 @@
             timeout 120 python -B ${testSource}/tests/interop/test_syscalls.py --verbose
           '';
 
+          # The rules for the count of the gates, with recorded answers of GitHub and Nix.
+          gates =
+            pkgs.runCommand "cifra-gates"
+              {
+                nativeBuildInputs = [
+                  pkgs.gitMinimal
+                  pkgs.python3
+                ];
+              }
+              ''
+                python -B ${self}/tests/gates/test_gates.py --verbose
+                touch "$out"
+              '';
+
           # The committed references are those of the daemon.
           docs-reference =
             pkgs.runCommand "cifra-docs-reference"
@@ -322,7 +339,7 @@
           source-format = sourceCheck "source-format" "A file is not formatted. Run `just fmt`." ''
             cargo fmt --all --check
             ruff format --no-cache --check .
-            python scripts/blank-lines.py docs/learn/examples scripts/arch_pin.py scripts/lab.py scripts/reference.py scripts/soak.py tests
+            python scripts/blank-lines.py docs/learn/examples scripts/arch_pin.py scripts/gates.py scripts/lab.py scripts/reference.py scripts/soak.py tests
             nixfmt --check flake.nix nix/*.nix
             rumdl fmt --no-cache --check .
             yamlfmt -lint .github .yamlfmt .yamllint.yml

@@ -1,0 +1,47 @@
+name: Check the Lock Screen
+
+# Gate 4 of ADR 0008 counts the runs that somebody starts by hand on one commit. A schedule would
+# follow `main`. `scripts/gates.py` knows the names of the two steps.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/check-lock-screen.yml
+      - Cargo.lock
+      - Cargo.toml
+      - crates/**
+      - flake.lock
+      - flake.nix
+      - nix/**
+      - tests/login/**
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check_lock_screen:
+    name: Check the Lock Screen with Hyprland
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check Out Source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@b85815f71a6de0ddee80b8a80a98d43f4bcc66c7 # v31
+
+      # A fault up to here is one of the infrastructure.
+      - name: Fetch the Machines
+        run: nix build --no-update-lock-file --no-link --print-build-logs .#lock-control.driver .#lock-check.driver
+
+      # The runner starts with an empty store and no cache of this repository, so both parts are fresh.
+      - name: Run the Control
+        run: nix build --no-update-lock-file --no-link --print-build-logs .#lock-control
+
+      - name: Run the Check
+        run: nix build --no-update-lock-file --no-link --print-build-logs .#lock-check
