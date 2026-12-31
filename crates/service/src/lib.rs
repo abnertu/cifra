@@ -1,5 +1,7 @@
 //! The Secret Service API draft 0.2 on a D-Bus connection, over any [`Keyring`].
 
+#![forbid(unsafe_code)]
+
 mod clients;
 mod error;
 mod guard;

@@ -1,6 +1,6 @@
 [package]
 name = "operculum-crypto"
-description = "The secret type of operculum"
+description = "The cryptography and the secret type of operculum"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

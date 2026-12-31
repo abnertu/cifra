@@ -4,6 +4,8 @@
 //! from a passive capture of the bus. It has no authentication, so it does not
 //! stop a program that controls the bus.
 
+#![forbid(unsafe_code)]
+
 mod group;
 
 use aes::Aes128;

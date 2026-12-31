@@ -1,43 +1,39 @@
-//! The type that holds a secret in memory.
+//! The cryptography of the store, over libsodium, and the type that holds a secret in memory.
+//!
+//! libsodium does each computation. It is the only crate with `unsafe` code.
+
+#![warn(clippy::arithmetic_side_effects)]
+
+mod secret;
+#[allow(unsafe_code)] // The calls of libsodium.
+mod sodium;
+#[allow(unsafe_code)] // The declarations of libsodium.
+mod sys;
 
 use std::fmt;
 
-use zeroize::Zeroizing;
+pub use secret::SecretBytes;
+pub use sodium::{init, random};
 
-/// The bytes of a secret, which the memory loses when the value goes.
-///
-/// It has no `Display`, no `Clone` and a redacted `Debug`, so no format string
-/// can print it and each copy is a visible call.
-pub struct SecretBytes(Zeroizing<Vec<u8>>);
-
-impl SecretBytes {
-    /// Take the ownership of `bytes`.
-    #[must_use]
-    pub fn new(bytes: Vec<u8>) -> Self {
-        Self(Zeroizing::new(bytes))
-    }
-
-    /// The bytes themselves. Give them only to a cipher or to the client that asked.
-    #[must_use]
-    pub fn expose(&self) -> &[u8] {
-        &self.0
-    }
+/// A failure of the library. It says nothing about a password.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// libsodium does not start, or its sizes are not those of this program.
+    Library,
 }
 
-impl fmt::Debug for SecretBytes {
+impl fmt::Display for Fault {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("[redacted]")
+        formatter.write_str(match self {
+            Self::Library => "libsodium does not start or has other sizes",
+        })
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+impl std::error::Error for Fault {}
 
-    #[test]
-    fn debug_hides_the_secret() {
-        let secret = SecretBytes::new(b"synthetic".to_vec());
-
-        assert_eq!(format!("{secret:?} {secret:#?}"), "[redacted] [redacted]");
-    }
+/// The checksum of a file. It finds a decayed file, and it stops no attacker.
+#[must_use]
+pub fn checksum(bytes: &[u8]) -> [u8; 32] {
+    sodium::hash(&[], bytes)
 }

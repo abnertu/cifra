@@ -1,6 +1,7 @@
 //! Give any bytes to the parts of the daemon that decode the transfer of a secret.
 //!
 //! A panic is a finding. An error is not.
+#![forbid(unsafe_code)]
 #![no_main]
 
 use std::process;

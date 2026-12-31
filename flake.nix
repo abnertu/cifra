@@ -78,6 +78,7 @@
           inherit version;
           src = rustSource;
           cargoLock.lockFile = ./Cargo.lock;
+          buildInputs = [ pkgs.libsodium ];
           meta.mainProgram = "operculumd";
         };
         default = operculum;
@@ -244,6 +245,7 @@
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
+          buildInputs = [ pkgs.libsodium ];
           packages =
             interopTools pkgs
             ++ sourceTools pkgs

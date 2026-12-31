@@ -1,5 +1,7 @@
 //! `operculumd` provides `org.freedesktop.secrets` to a desktop session.
 
+#![forbid(unsafe_code)]
+
 mod bus;
 
 use std::panic;
