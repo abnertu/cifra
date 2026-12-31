@@ -106,6 +106,14 @@ class ServiceTest(DaemonTest):
         self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", True))
         self.assertEqual(self.client.get(item, "Item", "Locked"), ("b", True))
 
+    def test_the_session_collection_stays_open(self) -> None:
+        session = self.client.open_session()
+        item = self.client.create(session, "a", {"n": "1"}, b"synthetic", collection=SESSION)
+
+        self.assertEqual(self.client.service("Lock", "ao", [SESSION, item]), ([], "/"))
+
+        self.assertEqual(self.client.read(session, item), b"synthetic")
+
     def test_read_alias(self) -> None:
         self.assertEqual(self.client.service("ReadAlias", "s", "default"), (LOGIN,))
         self.assertEqual(self.client.service("ReadAlias", "s", "nobody"), ("/",))
@@ -114,6 +122,13 @@ class ServiceTest(DaemonTest):
         answer = self.client.service("CreateCollection", "a{sv}s", {}, "default")
 
         self.assertEqual(answer, (LOGIN, "/"))
+
+    def test_create_collection_sets_the_label_of_the_one_with_the_alias(self) -> None:
+        label = {f"{SECRET}.Collection.Label": ("s", "renamed")}
+
+        self.client.service("CreateCollection", "a{sv}s", label, "default")
+
+        self.assertEqual(self.client.get(LOGIN, "Collection", "Label"), ("s", "renamed"))
 
     def test_deferred_members(self) -> None:
         label = {f"{SECRET}.Collection.Label": ("s", "new")}
@@ -261,6 +276,9 @@ class ItemTest(DaemonTest):
         self.assertEqual(self.client.read(self.session, more), b"synthetic-2")
         with self.refused(NO_SUCH_OBJECT):
             self.client.item(self.item, "GetSecret", "o", self.session.path)
+
+        with self.refused(NO_SUCH_OBJECT):
+            self.client.call(self.item, PROPERTIES, "GetAll", "s", f"{SECRET}.Item")
 
     def test_a_locked_item_refuses_each_access(self) -> None:
         self.client.service("Lock", "ao", [LOGIN])

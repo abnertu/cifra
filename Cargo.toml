@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/crypto", "crates/daemon", "crates/transport"]
+members = ["crates/crypto", "crates/daemon", "crates/service", "crates/transport"]
 
 [workspace.package]
 version = "0.0.0"
@@ -11,11 +11,15 @@ publish = false
 
 [workspace.dependencies]
 operculum-crypto = { path = "crates/crypto" }
+operculum-service = { path = "crates/service" }
+operculum-transport = { path = "crates/transport" }
 
 aes = { version = "0.9.4", features = ["zeroize"] }
+async-trait = "0.1.95"
 cbc = { version = "0.2.1", features = ["alloc", "zeroize"] }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 crypto-bigint = { version = "0.7.12", default-features = false, features = ["zeroize"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 getrandom = "0.4.4"
 hkdf = "0.13.0"
 rustix = { version = "1.1.7", features = ["process"] }

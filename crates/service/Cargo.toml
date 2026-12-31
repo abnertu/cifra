@@ -1,0 +1,22 @@
+[package]
+name = "operculum-service"
+description = "The five D-Bus interfaces of the Secret Service API over a keyring"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures-util.workspace = true
+operculum-crypto.workspace = true
+operculum-transport.workspace = true
+tokio.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+zbus = { workspace = true, features = ["p2p"] }
+
+[lints]
+workspace = true

@@ -395,6 +395,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "operculum-service"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "operculum-crypto",
+ "operculum-transport",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "operculum-transport"
 version = "0.0.0"
 dependencies = [
@@ -413,6 +425,7 @@ name = "operculumd"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "operculum-service",
  "rustix",
  "tokio",
  "zbus",
@@ -635,6 +648,7 @@ version = "1.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
+ "getrandom",
  "js-sys",
  "serde_core",
  "wasm-bindgen",

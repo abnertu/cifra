@@ -6,6 +6,7 @@ use std::panic;
 use std::process::ExitCode;
 
 use clap::Parser;
+use operculum_service::MemoryKeyring;
 use tokio::signal::unix::{SignalKind, signal};
 
 /// Provide the Secret Service API to the programs of a session.
@@ -100,11 +101,15 @@ async fn run() -> Result<(), Failure> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let connection = bus::connect().await?;
+    let mut tasks = operculum_service::serve(&connection, MemoryKeyring::new()).await?;
     bus::request_name(&connection).await?;
 
+    // The end of the bus also ends a task, so the order names the right reason.
     tokio::select! {
+        biased;
         _ = terminate.recv() => Ok(()),
         _ = interrupt.recv() => Ok(()),
         () = connection.closed() => Err(Failure::Fault("the bus ended".to_owned())),
+        () = tasks.ended() => Err(Failure::Fault("a task of the service ended".to_owned())),
     }
 }
