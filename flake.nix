@@ -146,6 +146,20 @@
             installPhase = ''touch "$out"'';
           });
 
+          # No compiler sees a buffer that is too short for a call of libsodium.
+          crypto-memcheck = operculum.overrideAttrs (old: {
+            pname = "operculum-crypto-memcheck";
+            nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.valgrind ];
+            # The runner of Cargo starts each test program under valgrind.
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER = "valgrind --error-exitcode=9 --leak-check=no";
+            CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER = "valgrind --error-exitcode=9 --leak-check=no";
+            buildPhase = ''
+              timeout 300 cargo test --offline -p operculum-crypto
+            '';
+            doCheck = false;
+            installPhase = ''touch "$out"'';
+          });
+
           # The licenses, the sources and the duplicates of the dependencies.
           dependencies = operculum.overrideAttrs (old: {
             pname = "operculum-dependencies";
