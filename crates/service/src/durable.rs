@@ -6,14 +6,14 @@ use std::{fmt, mem};
 use cifra_control::{Code, Report};
 use cifra_crypto::Fault;
 use cifra_store::{
-    Change, Collection, Error, Held, ItemInfo as Info, LockedView, Meta, Reason, Secret, Unlocked,
-    numbers,
+    Change, Collection, Error, Held, ItemInfo as Info, KeyChange, LockedView, Meta, NewStore,
+    Reason, Secret, Unlocked, numbers,
 };
 use rustix::io::Errno;
 
 use crate::keyring::{
-    Applied, Attributes, CollectionInfo, DEFAULT, Edit, ItemId, ItemInfo, Keyring, LOGIN, NewItem,
-    OpenFault, Refusal, StorageFault, StoreReport, Stored, pairs,
+    Act, Applied, Attributes, CollectionInfo, DEFAULT, Edit, ItemId, ItemInfo, KeyState, Keyring,
+    LOGIN, NewItem, OpenFault, Proof, Refusal, StorageFault, StoreReport, Stored, pairs,
 };
 use crate::memory::{MemoryKeyring, now};
 
@@ -35,6 +35,8 @@ pub struct DurableKeyring {
     history: Option<StorageFault>,
     /// Whether a change brought back a file that the disk lost.
     healed: bool,
+    /// Why the last login left the key file with old passwords, or without its copy.
+    keys: Option<StorageFault>,
     /// Why a lock dropped a state that the disk does not have. It stays until the daemon ends.
     unsaved: Option<StorageFault>,
 }
@@ -45,8 +47,8 @@ enum Login {
     NoStore,
     /// The daemon holds no key and no sealed part.
     Locked(LockedView),
-    /// The daemon holds the keys and each sealed part.
-    Open(Box<Collection>),
+    /// The daemon holds the keys and each sealed part, and the key file for a new password.
+    Open(Box<Collection>, Unlocked),
     /// A file has a fault. The text is for the report.
     Stopped(Cause),
 }
@@ -93,6 +95,11 @@ impl fmt::Display for Cause {
     }
 }
 
+/// The answer to a password of the login that opens nothing.
+const STALE: &str = "stale password: the login password does not open the store, or the key file \
+                     changed. Run `cifra repair-password` with the last password that opened the \
+                     keyring";
+
 const STOPPED: Refusal = Refusal::Storage(StorageFault::Stopped);
 
 impl Login {
@@ -117,7 +124,7 @@ impl Login {
         match self {
             Self::NoStore => Ok(Vec::new()),
             Self::Locked(view) => Ok(view.items().collect()),
-            Self::Open(collection) => Ok(collection.items().collect()),
+            Self::Open(collection, _) => Ok(collection.items().collect()),
             Self::Stopped(_) => Err(STOPPED),
         }
     }
@@ -128,7 +135,7 @@ impl Login {
         let item = match self {
             Self::NoStore => None,
             Self::Locked(view) => id.and_then(|id| view.item(id)),
-            Self::Open(collection) => id.and_then(|id| collection.item(id)),
+            Self::Open(collection, _) => id.and_then(|id| collection.item(id)),
             // A client must not hear `NoSuchObject` from a stopped collection.
             Self::Stopped(_) => return Err(STOPPED),
         };
@@ -140,7 +147,7 @@ impl Login {
     fn opened(&mut self) -> Result<&mut Collection, Refusal> {
         match self {
             Self::NoStore | Self::Locked(_) => Err(Refusal::IsLocked),
-            Self::Open(collection) => Ok(collection),
+            Self::Open(collection, _) => Ok(collection),
             Self::Stopped(_) => Err(STOPPED),
         }
     }
@@ -156,6 +163,7 @@ impl From<Error> for Refusal {
             Error::NoKeyFile => StorageFault::NoKeyFile,
             Error::Refused { file, .. } if file == "keys" => StorageFault::NoKeyFile,
             Error::NotDurable(_) => StorageFault::NotDurable,
+            Error::CopyStale(error) => return Self::from(*error),
             Error::Occupied { .. } => StorageFault::Other {
                 step: "write over another file",
                 code: None,
@@ -202,6 +210,7 @@ impl DurableKeyring {
             last_write: None,
             history: None,
             healed: false,
+            keys: None,
             unsaved: None,
         }
     }
@@ -239,7 +248,7 @@ impl DurableKeyring {
     /// Bring back a lost file before the memory goes. A fault stops no lock, so it goes to the
     /// log and to the report.
     fn save(&mut self) {
-        let Login::Open(open) = &mut self.login else {
+        let Login::Open(open, _) = &mut self.login else {
             return;
         };
         let fault = match self.store.save(open) {
@@ -261,6 +270,53 @@ impl DurableKeyring {
                 "cifrad: {FILE} does not have the state of the memory at a lock ({fault}): \
                  changes can be lost"
             );
+        }
+    }
+
+    /// Make the store of the first login, and open it.
+    fn fill(&mut self, new: NewStore) -> Result<(), Error> {
+        let (unlocked, written) = self.store.fill_new(new)?;
+        let collection = self.store.collection(LOGIN, &unlocked)?;
+        self.login = Login::Open(Box::new(collection), unlocked);
+        self.keys = written.err().map(storage_fault);
+
+        Ok(())
+    }
+
+    /// Open the keyring if it is locked, and write the next key file.
+    fn change_keys(&mut self, change: KeyChange) -> Result<(), Error> {
+        if !matches!(self.login, Login::Open(..)) {
+            let collection = self.read_open(change.unlocked())?;
+            self.login = Login::Open(Box::new(collection), change.unlocked().clone());
+        }
+
+        let Login::Open(collection, unlocked) = &mut self.login else {
+            return Ok(());
+        };
+        let is_addition = change.is_addition();
+        let result;
+        (*unlocked, result) = self.store.change_keys(collection, change);
+        if is_addition {
+            return result;
+        }
+
+        // The keyring is open, and the next login tries again.
+        self.keys = result.err().map(storage_fault);
+
+        Ok(())
+    }
+
+    /// Why the keyring did not open, for the client. A locked keyring looks at its files again.
+    fn closed(&mut self, error: &Error) -> OpenFault {
+        if !matches!(self.login, Login::Open(..)) {
+            self.look_again(error);
+        }
+
+        let has_store = !matches!(self.login, Login::NoStore);
+
+        OpenFault {
+            code: code(error, has_store),
+            text: error.to_string(),
         }
     }
 
@@ -318,13 +374,13 @@ impl Keyring for DurableKeyring {
         let (label, created, modified) = match &self.login {
             Login::NoStore => ("Login", 0, 0),
             Login::Locked(view) => (view.label(), view.created(), view.modified()),
-            Login::Open(open) => (open.label(), open.created(), open.modified()),
+            Login::Open(open, _) => (open.label(), open.created(), open.modified()),
             Login::Stopped(_) => return Err(STOPPED),
         };
 
         Ok(CollectionInfo {
             label: label.to_owned(),
-            locked: !matches!(self.login, Login::Open(_)),
+            locked: !matches!(self.login, Login::Open(..)),
             created,
             modified,
             items: self.login.items()?.iter().map(|item| id(item.id)).collect(),
@@ -339,7 +395,7 @@ impl Keyring for DurableKeyring {
         let found = match &self.login {
             Login::NoStore => Vec::new(),
             Login::Locked(view) => view.search(pairs(attributes)),
-            Login::Open(open) => open.search(pairs(attributes)),
+            Login::Open(open, _) => open.search(pairs(attributes)),
             Login::Stopped(_) => return Err(STOPPED),
         };
 
@@ -353,7 +409,7 @@ impl Keyring for DurableKeyring {
 
         let item = self.login.find(&id.name)?;
         let (meta, locked) = match &self.login {
-            Login::Open(open) => (open.meta(item.id)?, false),
+            Login::Open(open, _) => (open.meta(item.id)?, false),
             // The libraries read the label of each item that a search finds (ADR 0013).
             _ => (Meta::new("", [])?, true),
         };
@@ -373,7 +429,7 @@ impl Keyring for DurableKeyring {
 
         let item = self.login.find(&id.name)?;
         match &self.login {
-            Login::Open(open) => Ok(open.secret(item.id)?),
+            Login::Open(open, _) => Ok(open.secret(item.id)?),
             _ => Err(Refusal::IsLocked),
         }
     }
@@ -386,7 +442,7 @@ impl Keyring for DurableKeyring {
         self.ready()?;
         self.save();
         self.login = match mem::replace(&mut self.login, Login::NoStore) {
-            Login::Open(open) => Login::Locked(open.lock()),
+            Login::Open(open, _) => Login::Locked(open.lock()),
             other => other,
         };
 
@@ -453,36 +509,53 @@ impl Keyring for DurableKeyring {
     }
 
     fn open(&mut self, hashed: Result<Unlocked, Error>) -> Result<(), OpenFault> {
-        let is_open = matches!(self.login, Login::Open(_));
+        let is_open = matches!(self.login, Login::Open(..));
         let opened = hashed.and_then(|unlocked| {
             // The collection in memory can be better than a decayed file, so it stays.
             if is_open {
                 Ok(None)
             } else {
-                self.read_open(&unlocked).map(Some)
+                Ok(Some((self.read_open(&unlocked)?, unlocked)))
             }
         });
 
         match opened {
             Ok(None) => Ok(()),
-            Ok(Some(collection)) => {
-                self.login = Login::Open(Box::new(collection));
+            Ok(Some((collection, unlocked))) => {
+                self.login = Login::Open(Box::new(collection), unlocked);
 
                 Ok(())
             }
-            Err(error) => {
-                if !is_open {
-                    self.look_again(&error);
-                }
-
-                let has_store = !matches!(self.login, Login::NoStore);
-
-                Err(OpenFault {
-                    code: code(&error, has_store),
-                    text: error.to_string(),
-                })
-            }
+            Err(error) => Err(self.closed(&error)),
         }
+    }
+
+    fn key_state(&self) -> KeyState {
+        match &self.login {
+            Login::NoStore => KeyState::NoStore,
+            Login::Locked(_) => KeyState::Locked,
+            Login::Open(_, unlocked) => KeyState::Open(unlocked.clone()),
+            Login::Stopped(_) => KeyState::Stopped,
+        }
+    }
+
+    fn take_password(&mut self, act: Act, proof: Result<Proof, Error>) -> Result<(), OpenFault> {
+        let taken = proof.and_then(|proof| match proof {
+            Proof::NewStore(new) => self.fill(new),
+            Proof::Change(change) => self.change_keys(change),
+        });
+
+        taken.map_err(|error| {
+            let fault = self.closed(&error);
+            if act == Act::LogIn && fault.code == Code::WrongPassword {
+                return OpenFault {
+                    code: Code::StalePassword,
+                    text: STALE.to_owned(),
+                };
+            }
+
+            fault
+        })
     }
 
     fn report(&self) -> Option<StoreReport> {
@@ -514,6 +587,11 @@ impl Keyring for DurableKeyring {
             Some(fault) => lines.add("unsaved", format!("yes ({fault})"), true),
         }
 
+        match &self.keys {
+            None => lines.add("key file update", "ok", false),
+            Some(fault) => lines.add("key file update", format!("failed ({fault})"), true),
+        }
+
         Some(StoreReport { has_store, lines })
     }
 }
@@ -538,7 +616,7 @@ impl DurableKeyring {
                 let state = count("locked", view.generation(), view.items().len());
                 lines.add(FILE, state, false);
             }
-            Login::Open(open) => {
+            Login::Open(open, _) => {
                 let state = count("open", open.generation(), open.items().len());
                 lines.add(FILE, state, false);
             }

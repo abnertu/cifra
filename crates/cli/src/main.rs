@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod control;
+mod pam;
 mod password;
 mod recover;
 
@@ -17,7 +18,11 @@ use cifra_crypto::{Cost, Guarded, memory_locked};
 use cifra_store::{Error, Held, Reason, Report, Store, Unlocked};
 use clap::{Args, Parser, Subcommand};
 use rustix::io::Errno;
-use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior, setrlimit};
+use rustix::process::{
+    DumpableBehavior, Resource, Rlimit, getegid, geteuid, getgid, getuid, set_dumpable_behavior,
+    setrlimit,
+};
+use rustix::thread::{set_thread_res_gid, set_thread_res_uid};
 
 use crate::password::Passwords;
 
@@ -63,8 +68,26 @@ enum Command {
     /// The collections stay as they are. An old copy of the key file still opens with the old
     /// password.
     ///
-    /// The daemon must not run, because it holds the store.
+    /// The daemon must not run, because it holds the store. For a keyring that follows the login,
+    /// use `passwd`.
     ChangePassword(Kdf),
+    /// Let the password of the login open the keyring too. `passwd` runs this through PAM.
+    AddPassword {
+        /// Read the password that `pam_exec` gives, and print one line when the keyring does not
+        /// take it.
+        #[arg(long, required = true)]
+        pam: bool,
+    },
+    /// Open the keyring when the password of the login changed without it.
+    ///
+    /// The first line of the input is the last password that opened the keyring, the second line
+    /// the password of the login. Both open the store until the next unlock of the screen. So a
+    /// mistyped password costs nothing, and the command can run again.
+    ///
+    /// If nobody knows the old password, move the directory of the store to another place, restart
+    /// the daemon, and unlock the screen. This makes an empty store. The old one opens again when
+    /// its password comes back.
+    RepairPassword,
     /// Bring back an older generation of a collection. Without a file, list what is there.
     ///
     /// The list has the current file of each collection and its history. Each line shows the
@@ -83,7 +106,13 @@ enum Command {
     /// Open the keyring of the daemon with a password.
     ///
     /// An unlock of an open keyring checks the password and changes nothing.
-    Unlock,
+    Unlock {
+        /// Read the password of the login that `pam_exec` gives, and print nothing.
+        ///
+        /// This makes the store when there is none, and removes each other password.
+        #[arg(long)]
+        pam: bool,
+    },
     /// Lock the keyring of the daemon. It then holds no key and no secret of the store.
     Lock,
     /// Print the state of the daemon and of its store.
@@ -130,8 +159,8 @@ enum Failure {
     Store(Error),
     /// The output names each file that needs attention.
     Reported,
-    /// The output says why, and the exit status is 1.
-    Silent,
+    /// Nobody needs a further line. This is the exit status.
+    Silent(u8),
     /// The daemon refused, with this exit status and reason.
     Refused(u8, String),
     /// A fault with its reason.
@@ -149,11 +178,27 @@ impl Failure {
         Self::Other(format!("cannot read the password: {error}"))
     }
 
+    /// The reason without the name of the program.
+    fn reason(&self) -> &str {
+        match self {
+            Self::Refused(_, line) | Self::Other(line) => line,
+            _ => "a fault",
+        }
+    }
+
+    /// The same exit status without a line.
+    fn silent(self) -> Self {
+        Self::Silent(match self {
+            Self::Refused(status, _) => status,
+            _ => 1,
+        })
+    }
+
     /// Print the reason in one line, and choose the exit status.
     fn report(self) -> ExitCode {
         let (status, line) = match self {
             Self::Reported => return ExitCode::from(6),
-            Self::Silent => return ExitCode::FAILURE,
+            Self::Silent(status) => return ExitCode::from(status),
             Self::Refused(status, line) => (status, line),
             Self::Other(line) => (1, line),
             Self::Store(error) => {
@@ -179,6 +224,11 @@ impl Failure {
 }
 
 fn main() -> ExitCode {
+    // `passwd` starts the helper with the rights of root, and no thread runs yet.
+    if let Err(error) = drop_rights() {
+        return Failure::Other(format!("cannot drop the rights of root: {error}")).report();
+    }
+
     // This comes before each other act, because a password can be in memory after it.
     if let Err(error) = keep_out_of_core_dumps() {
         return Failure::Other(format!("cannot turn off core dumps: {error}")).report();
@@ -193,10 +243,15 @@ fn main() -> ExitCode {
         ));
     }));
 
+    let command = Options::parse().command;
+    let is_helper = matches!(
+        command,
+        Command::Unlock { pam: true } | Command::AddPassword { .. }
+    );
     let result = cifra_crypto::init()
         .map_err(Failure::from)
-        .and_then(|()| run(Options::parse().command));
-    if !memory_locked() {
+        .and_then(|()| run(command));
+    if !memory_locked() && !is_helper {
         complain(
             "warning: the memory lock limit is too low, so a key can reach swap (see `ulimit -l`)",
         );
@@ -205,6 +260,18 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => failure.report(),
+    }
+}
+
+/// Take the real user and the real group for each ID of the process.
+fn drop_rights() -> Result<(), Errno> {
+    let (user, group) = (getuid(), getgid());
+    set_thread_res_gid(group, group, group)?;
+    set_thread_res_uid(user, user, user)?;
+    if geteuid() == user && getegid() == group {
+        Ok(())
+    } else {
+        Err(Errno::PERM)
     }
 }
 
@@ -233,14 +300,19 @@ fn announce(change: &str) {
 }
 
 fn run(command: Command) -> Result<(), Failure> {
-    let directory = data_directory()?;
+    // PAM gives the helper no home directory.
+    let directory = data_directory();
     match command {
-        Command::Unlock => control::unlock(),
+        Command::Unlock { pam: true } => pam::unlock(),
+        Command::Unlock { pam: false } => control::unlock(),
+        Command::AddPassword { .. } => pam::add_password(),
+        Command::RepairPassword => control::repair_password(),
         Command::Lock => control::lock(),
         Command::Status => control::status(),
         Command::Init(kdf) => {
             let cost = kdf.cost()?;
             let password = Passwords::open()?.read_new("Password of the new store")?;
+            let directory = directory?;
             Held::create(&directory, &password, cost, now()?)?;
 
             announce(&format!(
@@ -255,9 +327,9 @@ fn run(command: Command) -> Result<(), Failure> {
         Command::Verify {
             no_password,
             repair,
-        } => verify(Store::open(&directory)?, no_password, repair),
+        } => verify(Store::open(&directory?)?, no_password, repair),
         Command::Recover { file } => {
-            let store = Store::open(&directory)?.hold()?;
+            let store = Store::open(&directory?)?.hold()?;
             let unlocked = unlock(&store, &read_password()?)?;
             match file {
                 Some(file) => recover::restore(&store, &unlocked, &file, now()?),
@@ -267,7 +339,7 @@ fn run(command: Command) -> Result<(), Failure> {
         Command::ChangePassword(kdf) => {
             let cost = kdf.cost()?;
             // The lock comes first, so that nobody types passwords for a store in use.
-            let store = Store::open(&directory)?.hold()?;
+            let store = Store::open(&directory?)?.hold()?;
             let passwords = Passwords::open()?;
             let old = passwords.read("Old password")?;
             let new = passwords.read_new("New password")?;

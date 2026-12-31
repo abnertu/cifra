@@ -258,7 +258,10 @@
               '';
 
           # The daemon on a store of its own, with `cifra` beside it.
-          durable = durableTest "durable" "timeout 600 python -B ${testSource}/tests/interop/test_durable.py --verbose";
+          durable = durableTest "durable" ''
+            timeout 600 python -B ${testSource}/tests/interop/test_durable.py --verbose
+            timeout 600 python -B ${testSource}/tests/interop/test_login.py --verbose
+          '';
 
           # Kills in the middle of writes. A kill keeps the page cache, so the tests of the store and
           # `syscall-order` hold the order of the syncs. In 60 seconds, a runner of GitHub made 129

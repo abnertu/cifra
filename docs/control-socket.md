@@ -10,7 +10,7 @@
 
 The daemon serves 16 connections at a time. It closes a connection that sends no whole request within 5 seconds.
 
-`cifra` waits 10 seconds for each step, and 300 seconds for the answer to `unlock`. It then exits with 1. The daemon can still finish the request.
+`cifra` waits 10 seconds for each step, and 300 seconds for the answer to a request with a password. It then exits with 1. The daemon can still finish the request. [The helper](#the-helper-for-pam) ends earlier.
 
 ## Frame
 
@@ -20,11 +20,11 @@ A request and an answer have the same form: a head of 10 bytes and a payload. Ea
 | --- | --- | --- | --- | --- |
 | 0 | 4 | Magic | `43 46 43 54`, which is `CFCT` | The same |
 | 4 | 1 | Version | 1 | 1 |
-| 5 | 1 | Kind | 1 `status`, 2 `unlock`, 3 `lock` | [The code](#codes) |
-| 6 | 4 | Length of the payload | 1 to 1024 for `unlock`, otherwise 0 | 0 to 65,536 |
-| 10 | Length | Payload | The password for `unlock` | Text in UTF-8, and never a secret |
+| 5 | 1 | Kind | [The request](#requests) | [The code](#codes) |
+| 6 | 4 | Length of the payload | [As the kind says](#requests) | 0 to 65,536 |
+| 10 | Length | Payload | [As the kind says](#requests) | Text in UTF-8, and never a secret |
 
-The password goes from guarded memory to the socket, and from the socket to guarded memory. No other buffer of the two programs holds it.
+A password goes from guarded memory to the socket, and from the socket to guarded memory. No other buffer of the two programs holds it.
 
 ## Codes
 
@@ -34,18 +34,68 @@ The password goes from guarded memory to the socket, and from the socket to guar
 | 1 | The password is wrong. | 5 |
 | 2 | A file is refused or missing. The payload names it. | 6 |
 | 3 | The data directory holds no store. | 6 |
-| 4 | Another unlock runs. | 1 |
+| 4 | Another request with a password runs. | 1 |
 | 5 | A lock arrived after this unlock began. The keyring stays locked. | 1 |
 | 6 | The system gave no memory for the password hash. | 1 |
 | 7 | The request breaks a rule of this document. | 1 |
 | 8 | Another fault. The payload names it. | 1 |
+| 9 | The password of the login opens no slot, or the key file changed. | 5 |
+| 10 | The keyring is locked, so it takes no new password. | 1 |
 
 ## Requests
 
-- **`unlock`** computes the password hash beside the other work of the daemon. One unlock runs at a time.
-- An unlock of an open keyring checks the password and changes nothing. The collection in memory can be better than a decayed file.
+| Kind | Request | Payload | Sent by |
+| --- | --- | --- | --- |
+| 1 | `status` | None | `cifra status` |
+| 2 | `unlock` | A password of 1 to 1024 bytes | `cifra unlock` |
+| 3 | `lock` | None | `cifra lock` |
+| 4 | `unlock-login` | The password of the login | `cifra unlock --pam` |
+| 5 | `add-password` | The new password of the login | `cifra add-password --pam` |
+| 6 | `repair-password` | The length of the old password in 4 bytes, the old password and that of the login | `cifra repair-password` |
+
+- The daemon computes a password hash beside its other work. One request with a password runs at a time.
+- **`unlock`** of an open keyring checks the password and changes nothing. The collection in memory can be better than a decayed file.
+- **`unlock-login`** trusts the client that this is the password of the login. A program of the same user can lie, and the open keyring gives it each secret anyway.
+  - An empty directory gets a store with this password. So does one with only the rest of a creation that stopped before its key file.
+  - When the password opens a slot, the keyring opens. The daemon then removes each other slot and [repairs the pair](durability.md#the-passwords-of-the-key-file). A fault of this stops no unlock, and `status` shows it.
+  - When no slot opens, an open keyring adds the password. A locked one answers 9.
+- **`add-password`** adds a slot to an open keyring, and removes none that opened last. Without a store, the answer is 0, because nothing has to follow the login.
+- **`repair-password`** opens the keyring with the old password and adds that of the login. The old one still opens the store, so a mistyped password costs nothing.
 - **`lock`** drops the keys and answers 0, also when the keyring was locked. A file that the lock could not save shows in `status`.
 - **`status`** answers while a password hash runs.
+
+## The helper for PAM
+
+`pam_exec` starts `cifra unlock --pam` in an `auth` line, and `cifra add-password --pam` in a `password` line.
+
+1. It takes the real user and group IDs, because `passwd` starts it with the rights of root. For the real user root, it sends nothing.
+2. It turns off core dumps, and starts a limit of 20 seconds for the whole program.
+3. It reads the password up to the end of its input. It never asks for one.
+4. It connects to `$XDG_RUNTIME_DIR/cifra/control`, or to `/run/user/<user ID>/cifra/control` without that variable. The socket must belong to the same user.
+5. It sends the request, and asks again while the daemon is busy.
+
+- `unlock --pam` prints nothing.
+- `add-password --pam` prints one line when the keyring did not take the password. The line says what to do.
+- Root can change the password of another user. The line then says that the keyring keeps the old one.
+- Another `PAM_TYPE` gives the exit status 2.
+
+## When the keyring has another password
+
+`passwd` can run while the keyring is locked, or while the daemon does not run. The next unlock of the screen then gives `last unlock: stale password`.
+
+1. Run `cifra repair-password`.
+2. Type the last password that opened the keyring.
+3. Type the password of the login two times.
+
+The next unlock of the screen removes the old password from the store.
+
+If nobody knows the old password, such as after a reset by root:
+
+1. Move the directory of the store to another place. Do not delete it.
+2. Restart the daemon, with `systemctl --user restart cifra.service` for a unit.
+3. Unlock the screen. This makes an empty store.
+
+The old store opens again when its password comes back.
 
 ## Report
 
@@ -65,7 +115,9 @@ last write: none | ok | failed (<kind>) | not durable
 history: ok | failed (<kind>)
 healed: no | yes
 unsaved: no | yes (<kind>)
-last unlock: none | ok | wrong password | refused | resources | failed
+key file update: ok | failed (<kind>)
+last unlock: none | ok | wrong password | stale password | refused | resources | failed
+last password change: none | ok | failed (<reason>)
 attention: <count>
 ```
 
@@ -80,6 +132,9 @@ attention: <count>
   - `history: failed`. The change itself is on the disk.
   - `healed: yes`. The daemon brought back a collection file or a key file that the disk lost.
   - `unsaved: yes`. A lock dropped changes that the disk does not have ([Durability](durability.md#before-the-memory-goes)).
+  - `key file update: failed`. An old password can still open the store, or `keys.copy` is not the same. The next unlock of the screen tries again.
+  - `last unlock: stale password`.
+  - `last password change: failed`. This stays until an unlock of the screen or a repair brings the keyring in step.
 - A stopped collection that an older file can bring back names `cifra recover`.
 - A data directory without a store has no lines for its files.
 

@@ -2,7 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cifra_control::{Answer, Code, HEAD, Kind, Request, SOCKET, needs_person};
@@ -25,17 +25,33 @@ const HASH_PATIENCE: Duration = Duration::from_mins(5);
 /// Open the keyring of the daemon.
 pub fn unlock() -> Result<(), Failure> {
     // Nobody should type a password for a daemon that is not there.
-    drop(dial()?.ok_or_else(not_running)?);
+    drop(dial(&directory()?)?.ok_or_else(not_running)?);
     let password = Passwords::open()?.read("Password")?;
-    ask(Kind::Unlock, Some(&password))?.ok_or_else(not_running)?;
+    ask(Kind::Unlock, &[&password])?.ok_or_else(not_running)?;
     announce("unlocked the keyring");
+
+    Ok(())
+}
+
+/// Open the keyring with an old password, and add that of the login.
+pub fn repair_password() -> Result<(), Failure> {
+    drop(dial(&directory()?)?.ok_or_else(not_running)?);
+    let passwords = Passwords::open()?;
+    let old = passwords.read("Last password that opened the keyring")?;
+    let login = passwords.read_new("Password of the login")?;
+    drop(passwords);
+    ask(Kind::RepairPassword, &[&old, &login])?.ok_or_else(not_running)?;
+    announce(
+        "unlocked the keyring, and added the password of the login. The old password works until \
+         the next unlock of the screen",
+    );
 
     Ok(())
 }
 
 /// Lock the keyring of the daemon.
 pub fn lock() -> Result<(), Failure> {
-    ask(Kind::Lock, None)?.ok_or_else(not_running)?;
+    ask(Kind::Lock, &[])?.ok_or_else(not_running)?;
     announce("locked the keyring");
 
     Ok(())
@@ -43,7 +59,7 @@ pub fn lock() -> Result<(), Failure> {
 
 /// Print the report of the daemon, or the state of the files without one.
 pub fn status() -> Result<(), Failure> {
-    let Some(text) = ask(Kind::Status, None)? else {
+    let Some(text) = ask(Kind::Status, &[])? else {
         return without_daemon();
     };
     print(&text)?;
@@ -69,18 +85,25 @@ fn without_daemon() -> Result<(), Failure> {
         Err(error) => return Err(error.into()),
     }
 
-    Err(Failure::Silent)
+    Err(Failure::Silent(1))
 }
 
-fn not_running() -> Failure {
+pub fn not_running() -> Failure {
     Failure::Other("the daemon is not running".to_owned())
 }
 
+fn directory() -> Result<PathBuf, Failure> {
+    cifra_control::socket_directory()
+        .ok_or_else(|| Failure::Other("XDG_RUNTIME_DIR is not set to an absolute path".to_owned()))
+}
+
+pub fn busy() -> Failure {
+    Failure::Other("busy: another unlock runs".to_owned())
+}
+
 /// Connect to the daemon of this user. `None` when nobody listens.
-fn dial() -> Result<Option<UnixStream>, Failure> {
-    let path = cifra_control::socket_directory()
-        .ok_or_else(|| Failure::Other("XDG_RUNTIME_DIR is not set to an absolute path".to_owned()))?
-        .join(SOCKET);
+fn dial(directory: &Path) -> Result<Option<UnixStream>, Failure> {
+    let path = directory.join(SOCKET);
     let socket = match connect_in_time(&path) {
         Ok(socket) => socket,
         Err(Errno::NOENT | Errno::CONNREFUSED) => return Ok(None),
@@ -127,23 +150,56 @@ fn lost(error: &io::Error) -> Failure {
     Failure::Other(format!("the daemon gave no answer: {error}"))
 }
 
+/// The answer of the daemon.
+pub enum Reply {
+    /// The request is done, with this text.
+    Done(String),
+    /// Another password hash runs.
+    Busy,
+}
+
 /// Send one request, and return the text of its answer. `None` without a daemon.
-fn ask(kind: Kind, password: Option<&Guarded>) -> Result<Option<String>, Failure> {
-    let Some(mut socket) = dial()? else {
+fn ask(kind: Kind, passwords: &[&Guarded]) -> Result<Option<String>, Failure> {
+    match request(&directory()?, kind, passwords)? {
+        None => Ok(None),
+        Some(Reply::Done(text)) => Ok(Some(text)),
+        Some(Reply::Busy) => Err(busy()),
+    }
+}
+
+/// Send one request to the socket in `directory`. `None` without a daemon.
+pub fn request(
+    directory: &Path,
+    kind: Kind,
+    passwords: &[&Guarded],
+) -> Result<Option<Reply>, Failure> {
+    let Some(mut socket) = dial(directory)? else {
         return Ok(None);
     };
-    if kind == Kind::Unlock {
+    if !passwords.is_empty() {
         socket
             .set_read_timeout(Some(HASH_PATIENCE))
             .map_err(|error| lost(&error))?;
     }
 
-    let length = password.map_or(0, Guarded::len);
-    let request =
+    // Two passwords need the length of the first one between them.
+    let first = match passwords {
+        [first, _] => u32::try_from(first.len()).ok().map(u32::to_le_bytes),
+        _ => None,
+    };
+    let first = first.as_ref().map_or(&[][..], |length| &length[..]);
+    let length = passwords.iter().fold(first.len(), |sum, password| {
+        sum.saturating_add(password.len())
+    });
+    let head =
         Request::new(kind, length).map_err(|malformed| Failure::Other(malformed.to_string()))?;
     let sent = socket
-        .write_all(&request.encode())
-        .and_then(|()| password.map_or(Ok(()), |password| password.send(&socket)));
+        .write_all(&[&head.encode(), first].concat())
+        .and_then(|()| {
+            passwords
+                .iter()
+                .try_for_each(|password| password.send(&socket))
+        });
     // The daemon can answer before it read all, and its answer names the reason.
     let mut head = [0; HEAD];
     if let Err(error) = socket.read_exact(&mut head) {
@@ -157,8 +213,9 @@ fn ask(kind: Kind, password: Option<&Guarded>) -> Result<Option<String>, Failure
     let text = String::from_utf8_lossy(&text).into_owned();
 
     match answer.code() {
-        Code::Done => Ok(Some(text)),
-        Code::WrongPassword => Err(Failure::Refused(5, text)),
+        Code::Done => Ok(Some(Reply::Done(text))),
+        Code::Busy => Ok(Some(Reply::Busy)),
+        Code::WrongPassword | Code::StalePassword => Err(Failure::Refused(5, text)),
         Code::Refused => Err(Failure::Refused(6, text)),
         Code::NoStore => Err(Failure::Refused(
             6,
@@ -167,6 +224,8 @@ fn ask(kind: Kind, password: Option<&Guarded>) -> Result<Option<String>, Failure
         Code::Malformed => Err(Failure::Other(
             "the daemon does not know this request, so it is of another version".to_owned(),
         )),
-        Code::Busy | Code::Superseded | Code::Resources | Code::Fault => Err(Failure::Other(text)),
+        Code::Superseded | Code::Resources | Code::Fault | Code::KeyringLocked => {
+            Err(Failure::Other(text))
+        }
     }
 }

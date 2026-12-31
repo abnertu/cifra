@@ -6,8 +6,8 @@ use cifra_control::Code;
 use cifra_store::{Error, Unlocked};
 use tokio::sync::oneshot;
 
-use crate::keyring::{Keyring, OpenFault, StoreReport};
-use crate::owner::Owner;
+use crate::keyring::{Act, KeyState, Keyring, OpenFault, Proof, StoreReport};
+use crate::owner::{Owned, Owner};
 
 /// The way of the keyring to its task.
 pub type Gate = oneshot::Sender<Box<dyn Keyring>>;
@@ -68,10 +68,45 @@ impl Control {
         hashed: Result<Unlocked, Error>,
         seen: Locks,
     ) -> Result<(), OpenFault> {
+        self.unless_locked(seen, |owned| owned.open(hashed)).await
+    }
+
+    /// The state of the key file, and the count of the locks. Ask for both before the hash of a
+    /// password of the login.
+    ///
+    /// # Errors
+    ///
+    /// `Ended`.
+    pub async fn key_state(&self) -> Result<(KeyState, Locks), Ended> {
+        self.owner
+            .send(|owned| (owned.keyring().key_state(), Locks(owned.locks())))
+            .await
+    }
+
+    /// Take the password of the login, after its hash.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Control::open`].
+    pub async fn take_password(
+        &self,
+        act: Act,
+        proof: Result<Proof, Error>,
+        seen: Locks,
+    ) -> Result<(), OpenFault> {
+        self.unless_locked(seen, move |owned| owned.take_password(act, proof))
+            .await
+    }
+
+    async fn unless_locked(
+        &self,
+        seen: Locks,
+        act: impl FnOnce(&mut Owned) -> Result<(), OpenFault> + Send + 'static,
+    ) -> Result<(), OpenFault> {
         self.owner
             .send(move |owned| {
                 if owned.locks() == seen.0 {
-                    owned.open(hashed)
+                    act(owned)
                 } else {
                     Err(OpenFault {
                         code: Code::Superseded,
@@ -94,7 +129,7 @@ impl Control {
     ///
     /// `Ended`.
     pub async fn lock_all(&self) -> Result<(), Ended> {
-        self.owner.send(crate::owner::Owned::lock_all).await
+        self.owner.send(Owned::lock_all).await
     }
 
     /// Lock each collection before the daemon ends, because the memory can hold the only good

@@ -175,14 +175,15 @@ ext4, btrfs and XFS are taken to give them. No test cuts the power of a real dis
 
 | The directory holds | The collection `login` |
 | --- | --- |
-| Nothing | Locked and empty. An unlock answers `no store`. |
+| Nothing | Locked and empty. `cifra unlock` answers `no store`, and an unlock of the screen makes a store. |
 | A usable key file and a whole `login.collection` | Locked |
 | A usable key file, and `login.collection` refused or missing | Stopped |
 | `login.collection`, a file of its history or a `.refused.<n>`, and no usable key file | Stopped |
 
 - An unlock looks at the directory again. It opens a stopped collection whose good file came back.
 - A collection whose MAC fails at the unlock is stopped too.
-- The start and an unlock write nothing. The daemon makes only the empty directory, and creates no store.
+- The start and `cifra unlock` write nothing. The daemon makes only the empty directory.
+- An unlock of the screen makes a store only in an empty directory. A `login.collection` alone counts as nothing when it is a first generation without an item, because it is the rest of a creation.
 
 ## Why a stopped collection answers an error
 

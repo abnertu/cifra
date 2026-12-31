@@ -16,7 +16,7 @@ clap.workspace = true
 cifra-control.workspace = true
 cifra-crypto.workspace = true
 cifra-store.workspace = true
-rustix = { workspace = true, features = ["net", "stdio", "termios"] }
+rustix = { workspace = true, features = ["net", "stdio", "termios", "thread"] }
 
 [lints]
 workspace = true

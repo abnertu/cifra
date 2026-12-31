@@ -7,12 +7,17 @@
 
 use std::env;
 use std::fmt::{self, Display, Write};
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 /// The size of the head of a request and of an answer.
 pub const HEAD: usize = 10;
-/// The largest payload of a request, which is the longest password.
-pub const LARGEST_REQUEST: u32 = 1024;
+/// The longest password.
+pub const LONGEST_PASSWORD: u32 = 1024;
+/// The size of the length before the first password of [`Kind::RepairPassword`].
+pub const LENGTH: usize = 4;
+/// The payload of [`Kind::RepairPassword`]: a length and two passwords.
+const TWO_PASSWORDS: RangeInclusive<u32> = 6..=4 + 2 * LONGEST_PASSWORD;
 /// The largest payload of an answer.
 pub const LARGEST_ANSWER: u32 = 65_536;
 
@@ -42,6 +47,25 @@ pub enum Kind {
     Unlock = 2,
     /// Drop the keys.
     Lock = 3,
+    /// Open the keyring with the password of the login in the payload. This can make the store,
+    /// and it changes the key file so that this password opens it.
+    UnlockLogin = 4,
+    /// Let the new password of the login in the payload open the keyring too.
+    AddPassword = 5,
+    /// Open the keyring with an old password, and add that of the login. The payload has the
+    /// length of the old one, the old one and the new one.
+    RepairPassword = 6,
+}
+
+impl Kind {
+    const ALL: [Self; 6] = [
+        Self::Status,
+        Self::Unlock,
+        Self::Lock,
+        Self::UnlockLogin,
+        Self::AddPassword,
+        Self::RepairPassword,
+    ];
 }
 
 /// The head of a request.
@@ -61,7 +85,10 @@ impl Request {
     pub fn new(kind: Kind, length: usize) -> Result<Self, Malformed> {
         let length = u32::try_from(length).map_err(|_| Malformed)?;
         let is_allowed = match kind {
-            Kind::Unlock => (1..=LARGEST_REQUEST).contains(&length),
+            Kind::Unlock | Kind::UnlockLogin | Kind::AddPassword => {
+                (1..=LONGEST_PASSWORD).contains(&length)
+            }
+            Kind::RepairPassword => TWO_PASSWORDS.contains(&length),
             Kind::Status | Kind::Lock => length == 0,
         };
 
@@ -79,7 +106,7 @@ impl Request {
     /// `Malformed`.
     pub fn decode(head: &[u8]) -> Result<Self, Malformed> {
         let (kind, length) = split(head)?;
-        let kind = [Kind::Status, Kind::Unlock, Kind::Lock]
+        let kind = Kind::ALL
             .into_iter()
             .find(|known| *known as u8 == kind)
             .ok_or(Malformed)?;
@@ -117,7 +144,7 @@ pub enum Code {
     Refused = 2,
     /// The data directory holds no store.
     NoStore = 3,
-    /// Another unlock runs.
+    /// Another password hash runs.
     Busy = 4,
     /// A lock arrived after the unlock began.
     Superseded = 5,
@@ -127,10 +154,14 @@ pub enum Code {
     Malformed = 7,
     /// Another fault.
     Fault = 8,
+    /// The password of the login opens no slot.
+    StalePassword = 9,
+    /// The keyring is locked, so it takes no new password.
+    KeyringLocked = 10,
 }
 
 impl Code {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Done,
         Self::WrongPassword,
         Self::Refused,
@@ -140,6 +171,8 @@ impl Code {
         Self::Resources,
         Self::Malformed,
         Self::Fault,
+        Self::StalePassword,
+        Self::KeyringLocked,
     ];
 }
 

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod bus;
+mod password;
 mod socket;
 
 use std::panic;

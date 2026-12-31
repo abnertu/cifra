@@ -19,6 +19,8 @@ Commands:
   init             Make a store with one password and the empty collection `login`
   verify           Open each file of the store, and print its state
   change-password  Replace a password. The first line of the input is the old one, the second line the new one
+  add-password     Let the password of the login open the keyring too. `passwd` runs this through PAM
+  repair-password  Open the keyring when the password of the login changed without it
   recover          Bring back an older generation of a collection. Without a file, list what is there
   unlock           Open the keyring of the daemon with a password
   lock             Lock the keyring of the daemon. It then holds no key and no secret of the store
@@ -86,7 +88,7 @@ Replace a password. The first line of the input is the old one, the second line 
 
 The collections stay as they are. An old copy of the key file still opens with the old password.
 
-The daemon must not run, because it holds the store.
+The daemon must not run, because it holds the store. For a keyring that follows the login, use `passwd`.
 
 Usage: cifra change-password [OPTIONS]
 
@@ -101,6 +103,34 @@ Options:
 
           [default: 3]
 
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### cifra add-password
+
+```text
+Let the password of the login open the keyring too. `passwd` runs this through PAM
+
+Usage: cifra add-password --pam
+
+Options:
+      --pam   Read the password that `pam_exec` gives, and print one line when the keyring does not take it
+  -h, --help  Print help
+```
+
+### cifra repair-password
+
+```text
+Open the keyring when the password of the login changed without it.
+
+The first line of the input is the last password that opened the keyring, the second line the password of the login. Both open the store until the next unlock of the screen. So a mistyped password costs nothing, and the command can run again.
+
+If nobody knows the old password, move the directory of the store to another place, restart the daemon, and unlock the screen. This makes an empty store. The old one opens again when its password comes back.
+
+Usage: cifra repair-password
+
+Options:
   -h, --help
           Print help (see a summary with '-h')
 ```
@@ -134,9 +164,14 @@ Open the keyring of the daemon with a password.
 
 An unlock of an open keyring checks the password and changes nothing.
 
-Usage: cifra unlock
+Usage: cifra unlock [OPTIONS]
 
 Options:
+      --pam
+          Read the password of the login that `pam_exec` gives, and print nothing.
+
+          This makes the store when there is none, and removes each other password.
+
   -h, --help
           Print help (see a summary with '-h')
 ```

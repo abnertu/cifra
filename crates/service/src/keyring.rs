@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::{fmt, io};
 
 use cifra_control::{Code, Report};
-use cifra_store::{Error, Failure, Meta, Secret, Unlocked};
+use cifra_store::{Error, Failure, KeyChange, Meta, NewStore, Secret, Unlocked};
 
 /// The collection that has the alias [`DEFAULT`].
 pub const LOGIN: &str = "login";
@@ -211,6 +211,37 @@ impl<T> Applied<T> {
     }
 }
 
+/// What a client does with the password of the login.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// Open the keyring, and keep only this password.
+    LogIn,
+    /// Add it to an open keyring.
+    Add,
+    /// Open the keyring with an old password, and add it.
+    Repair,
+}
+
+/// The state of the key file.
+pub enum KeyState {
+    /// The keyring is open with this key file.
+    Open(Unlocked),
+    /// The keyring is locked.
+    Locked,
+    /// The directory holds no store.
+    NoStore,
+    /// A file has a fault.
+    Stopped,
+}
+
+/// What the password hashes gave.
+pub enum Proof {
+    /// The first files of a store.
+    NewStore(NewStore),
+    /// The key file that opened, and the next one.
+    Change(KeyChange),
+}
+
 /// Why an unlock opened nothing, for the client of the control socket.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OpenFault {
@@ -218,6 +249,16 @@ pub struct OpenFault {
     pub code: Code,
     /// One line that names the fault.
     pub text: String,
+}
+
+impl OpenFault {
+    /// The answer of a keyring without a store.
+    fn no_store() -> Self {
+        Self {
+            code: Code::NoStore,
+            text: "no store: this keyring lives in memory".to_owned(),
+        }
+    }
 }
 
 /// The state of a store. It holds no label, no attribute and no secret.
@@ -337,10 +378,23 @@ pub trait Keyring: Send + 'static {
     fn open(&mut self, hashed: Result<Unlocked, Error>) -> Result<(), OpenFault> {
         drop(hashed);
 
-        Err(OpenFault {
-            code: Code::NoStore,
-            text: "no store: this keyring lives in memory".to_owned(),
-        })
+        Err(OpenFault::no_store())
+    }
+
+    /// The state of the key file, for a password hash on another thread.
+    fn key_state(&self) -> KeyState {
+        KeyState::NoStore
+    }
+
+    /// Take the password of the login, after its hash.
+    ///
+    /// # Errors
+    ///
+    /// The code and the text for the client.
+    fn take_password(&mut self, act: Act, proof: Result<Proof, Error>) -> Result<(), OpenFault> {
+        let _ = (act, proof);
+
+        Err(OpenFault::no_store())
     }
 
     /// The state of the store. `None` for a keyring without one.

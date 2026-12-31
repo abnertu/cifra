@@ -7,7 +7,7 @@ use cifra_store::Unlocked;
 use crate::control::{Ended, Gate};
 use crate::error::Error;
 use crate::keyring::{
-    Applied, Edit, ItemId, Keyring, NewItem, OpenFault, Refusal, StorageFault, Stored,
+    Act, Applied, Edit, ItemId, Keyring, NewItem, OpenFault, Proof, Refusal, StorageFault, Stored,
 };
 
 /// The number of calls that wait before a further one waits for its place.
@@ -78,6 +78,19 @@ impl Owned {
     pub fn open(&mut self, hashed: Result<Unlocked, cifra_store::Error>) -> Result<(), OpenFault> {
         let before = self.states();
         let result = self.keyring.open(hashed);
+        self.announce_states(&before);
+
+        result
+    }
+
+    /// Take the password of the login, after its hash.
+    pub fn take_password(
+        &mut self,
+        act: Act,
+        proof: Result<Proof, cifra_store::Error>,
+    ) -> Result<(), OpenFault> {
+        let before = self.states();
+        let result = self.keyring.take_password(act, proof);
         self.announce_states(&before);
 
         result

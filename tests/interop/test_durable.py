@@ -460,7 +460,8 @@ class ControlTest(DurableTest):
         for request in (
             b"XFCT\x01\x01\0\0\0\0",
             b"CFCT\x02\x01\0\0\0\0",
-            b"CFCT\x01\x09\0\0\0\0",
+            b"CFCT\x01\x07\0\0\0\0",
+            b"CFCT\x01\x06\x05\0\0\0",
             b"CFCT\x01\x01\x01\0\0\0",
             b"CFCT\x01\x02\0\0\0\0",
             b"CFCT\x01\x02\x01\x04\0\0",
@@ -809,7 +810,9 @@ class StatusTest(DurableTest):
                 "history",
                 "healed",
                 "unsaved",
+                "key file update",
                 "last unlock",
+                "last password change",
                 "attention",
             ],
         )
@@ -832,7 +835,9 @@ class StatusTest(DurableTest):
             "history": "ok",
             "healed": "no",
             "unsaved": "no",
+            "key file update": "ok",
             "last unlock": "none",
+            "last password change": "none",
             "attention": "0",
         }
         self.assert_report(locked)
