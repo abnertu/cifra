@@ -149,6 +149,8 @@ The current name always points to a file that was synced before it got that name
 
 Each change of the slots writes `keys` and then `keys.copy`. It syncs the directory after each rename. So it never leaves a `keys.copy` that is newer than `keys`.
 
+A crash between the two leaves an older `keys.copy`, which opens only with the old password. When `keys` is also lost before the next unlock of the screen, the new password opens nothing. The old one still does, and `cifra repair-password` then adds the new one. If nobody knows the old password, the store stays closed.
+
 ## How the tests prove it
 
 - **A model of the file system** stops each write before each call, and builds each state that a power loss can leave. A name keeps its old or its new entry on its own. A file without a sync is empty, cut or changed.

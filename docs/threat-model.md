@@ -32,7 +32,7 @@ This document states what the finished daemon protects and what it does not. It 
 - `pam_exec` and the programs of PAM hold the password of the login in memory that Cifra does not control.
 - The key derivation needs 64 to 1024 MiB, which exceed the usual memory lock limit. Outside of `cifra.service`, its memory can reach swap while it runs, and its last block gives the key of a slot. That holds for `cifra verify` too. Encrypt the swap.
 - A password change removes the old key slot from the store and not from the disk. The slot can stay in an older copy of the key file and in free blocks.
-- A crash or a failed write during a password change can leave the old key slot in `keys.copy`. The next unlock of the screen or `cifra verify --repair` removes it.
+- A crash or a failed write during a password change can leave the old key slot in `keys.copy`. The next unlock of the screen or `cifra verify --repair` removes it. When `keys` is lost before that, only the old password opens the store ([Durability](durability.md#why-each-crash-point-is-safe)).
 - The daemon can put back a lost `keys.copy` beside a `keys` that another program replaced. The copy then opens with the password of the last unlock, also when the new `keys` does not.
 - A removed item, and the old value of a changed one, stay in the older files of the collection, also in `.refused.<n>`. The password opens them.
 - Two items with an equal attribute have an equal hash in the file.
