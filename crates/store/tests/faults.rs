@@ -1004,7 +1004,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshots_of_ten_days() {
+    fn snapshots_of_28_days() {
         let (files, unlocked) = new_store();
         let directory = FaultFs::with(&files);
         let store = hold(&directory);
@@ -1012,7 +1012,7 @@ mod tests {
         // No checksum of this one holds, so it is no snapshot that counts.
         directory.put(&snapshot(1), b"broken");
         let mut last = Vec::new();
-        for day in 1..=10 {
+        for day in 1..=28 {
             last.push(directory.files()[LOGIN].clone());
             // Each of the changes of a day but the last one leaves no snapshot.
             for hour in 0..3 {
@@ -1027,7 +1027,7 @@ mod tests {
             .into_iter()
             .map(|number| found[&snapshot(number)].clone())
             .collect();
-        assert!(found == last[3..]);
+        assert!(found == last[21..]);
     }
 
     #[test]
