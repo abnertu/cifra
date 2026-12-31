@@ -61,6 +61,8 @@ The checks with a name that starts with `login` boot a NixOS machine with the pa
 - A new user manager is in the place of a restart, because a container cannot start the machine again.
 - `checks/arch.json` locks the image and the date of the packages. Run `python3 scripts/arch_pin.py update` in each commit that changes `flake.lock`. The workflow `Check Advisories` fails when the date is older than 60 days.
 
+The check `power-cut` boots such a machine too, with `nix/power.nix` and `tests/power/`. It replays the log of `dm-log-writes` and stops at each flush. A failure names the file system, the number of the look and what the store had to hold.
+
 ## The check of the lock screen
 
 `nix build .#lock-control .#lock-check` types passwords into the real hyprlock in Hyprland. tty1 starts the compositor without a password, as on a desktop that begins locked. The control has no line of Cifra, so a failure there is none of Cifra.

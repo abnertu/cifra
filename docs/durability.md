@@ -165,7 +165,7 @@ The model takes three facts about the file system for granted:
 2. A file that was synced keeps its bytes after a power loss.
 3. A sync of the directory makes each of its entries durable.
 
-ext4, btrfs and XFS are taken to give them. No test cuts the power of a real disk. FAT, NFS and CIFS are not supported.
+The check `power-cut` runs the daemon on ext4, btrfs and XFS in a virtual machine, and keeps each write of the disk in its order. It then stops the disk at each flush and reads the store. Each acknowledged change is there. The check cuts no power of a real disk, and a disk that lies about a flush breaks the claim. FAT, NFS and CIFS are not supported.
 
 - **One directory.** The current file and its history are on one disk. When the disk fails as a whole, only a backup of the directory helps.
 - **A short window.** A file that another program puts there between the steps 3 and 6 is written over. Only a program that ignores the lock can do this.

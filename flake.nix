@@ -287,6 +287,11 @@
             timeout 120 python -B ${testSource}/tests/interop/test_syscalls.py --verbose
           '';
 
+          power-cut = import ./nix/power.nix {
+            inherit pkgs cifra;
+            python = interopPython pkgs;
+          };
+
           # The rules for the count of the gates, with recorded answers of GitHub and Nix.
           gates =
             pkgs.runCommand "cifra-gates"
