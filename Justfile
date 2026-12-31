@@ -34,7 +34,11 @@ lab *options:
 # Run one file of the interop tests against a debug build, such as `just interop clients`. Run it in `nix develop`.
 interop name *options:
     cargo build
-    TEST_DAEMON="{{ justfile_directory() }}/target/debug/operculumd --ephemeral" python3 -B tests/interop/test_{{ name }}.py {{ options }}
+    cargo build -p operculum-store --example synthetic
+    TEST_DAEMON="{{ justfile_directory() }}/target/debug/operculumd --ephemeral" \
+        TEST_OPERCULUM="{{ justfile_directory() }}/target/debug/operculum" \
+        TEST_SYNTHETIC="{{ justfile_directory() }}/target/debug/examples/synthetic" \
+        python3 -B tests/interop/test_{{ name }}.py {{ options }}
 
 # Run one fuzz target until a finding or Ctrl-C, such as `just fuzz transfer -max_total_time=60`. Run it in `nix develop`.
 fuzz name *options:
