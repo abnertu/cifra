@@ -18,7 +18,7 @@ jobs:
   run_flake_checks:
     name: Run the Flake Checks on x86_64-linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check Out Source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

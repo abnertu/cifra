@@ -4,7 +4,8 @@ import base64
 import json
 import shlex
 import textwrap
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -27,7 +28,8 @@ class Machine(Protocol):
     def wait_until_tty_matches(self, tty: str, regexp: str, timeout: int = 900) -> None: ...
     def send_chars(self, chars: str, delay: float | None = 0.01) -> None: ...
     def send_key(self, key: str) -> None: ...
-    def reboot(self) -> None: ...
+    def shutdown(self) -> None: ...
+    def start(self) -> None: ...
     def nested(self, name: str) -> AbstractContextManager[None]: ...
 
 
@@ -92,6 +94,13 @@ class Vm:
         lines = self.alice("cifra", "status", status=None).splitlines()
 
         return dict(line.split(": ", 1) for line in lines if ": " in line)
+
+    def wait_for_report(self, is_ready: Callable[[dict[str, str]], bool]) -> None:
+        """Ask for the report until it is as expected."""
+        end = time.monotonic() + 60
+        while not is_ready(report := self.report()):
+            check(time.monotonic() < end, report)
+            time.sleep(0.2)
 
     def converse(
         self, *command: str, answers: tuple[str, ...], user: int = ALICE, background: str = ""

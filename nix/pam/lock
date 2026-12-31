@@ -1,0 +1,1 @@
+auth     optional   pam_exec.so expose_authtok quiet @cifra@ unlock --pam

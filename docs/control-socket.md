@@ -75,6 +75,8 @@ A password goes from guarded memory to the socket, and from the socket to guarde
 
 ## The helper for PAM
 
+[PAM and the user units](pam.md) has the lines that start the helper.
+
 `pam_exec` starts `cifra unlock --pam` in an `auth` line, and `cifra add-password --pam` in a `password` line.
 
 1. It takes the real user and group IDs, because `passwd` starts it with the rights of root. For the real user root, it sends nothing.

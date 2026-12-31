@@ -10,6 +10,10 @@ let
   python = pkgs.python3.withPackages (packages: [ packages.jeepney ]);
   exec = "${pkgs.linux-pam}/lib/security/pam_exec.so";
   helper = "${fixture}/bin/cifra";
+  pam = import ./pam.nix {
+    inherit lib;
+    cifra = helper;
+  };
   tools = {
     cifra = helper;
     default = "${cifra}/bin/cifrad";
@@ -44,21 +48,12 @@ let
         user.sockets.cifra.wantedBy = [ "sockets.target" ];
       };
       security.pam.services = {
+        lock.text = "auth requisite pam_unix.so\n${pam.lock}";
         # NixOS has `sufficient`, which ends the stack before a later line.
         passwd.rules.password = {
           unix.control = lib.mkForce "requisite";
-          cifra = {
+          cifra = pam.passwdRule // {
             order = 99999;
-            control = "optional";
-            modulePath = exec;
-            args = [
-              "expose_authtok"
-              "stdout"
-              "quiet"
-              helper
-              "add-password"
-              "--pam"
-            ];
           };
         };
       };
@@ -115,6 +110,18 @@ in
         password optional ${exec} expose_authtok stdout quiet ${helper} add-password --pam
         password required pam_permit.so
       '';
+    };
+  };
+
+  # A person logs in on a terminal here, so the user manager starts with the login.
+  login-unlock = check "login-unlock" { };
+
+  login-units = check "login-units" { users.users.alice.linger = true; };
+
+  login-faults = check "login-faults" {
+    users.users.alice = {
+      linger = true;
+      extraGroups = [ "wheel" ];
     };
   };
 }

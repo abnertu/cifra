@@ -1,4 +1,4 @@
-# The programs with their user units and the D-Bus file. The daemon has no guard here, so only
+# The programs with their user units, the D-Bus file and the PAM files. The daemon has no guard here, so only
 # test machines install this package (ADR 0008).
 { pkgs, cifra }:
 let
@@ -12,6 +12,10 @@ let
     };
   });
   out = placeholder "out";
+  pam = import ./pam.nix {
+    inherit (pkgs) lib;
+    cifra = "${out}/bin/cifra";
+  };
 in
 pkgs.runCommand "cifra-fixture"
   {
@@ -63,10 +67,14 @@ pkgs.runCommand "cifra-fixture"
       SystemdService=cifra.service
     '';
 
+    inherit (pam) lock passwd;
+
     passAsFile = [
       "socket"
       "service"
       "bus"
+      "lock"
+      "passwd"
     ];
   }
   ''
@@ -76,4 +84,6 @@ pkgs.runCommand "cifra-fixture"
     install -Dm444 $socketPath $out/lib/systemd/user/cifra.socket
     install -Dm444 $servicePath $out/lib/systemd/user/cifra.service
     install -Dm444 $busPath $out/share/dbus-1/services/org.freedesktop.secrets.service
+    install -Dm444 $lockPath $out/share/cifra/pam/lock
+    install -Dm444 $passwdPath $out/share/cifra/pam/passwd
   ''
