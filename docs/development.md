@@ -5,6 +5,7 @@
 - `just check` runs each check in the Nix sandbox. CI runs the same command.
 - `just advisories` compares the dependencies with the known faults of RustSec. A workflow runs it each day.
 - `just interop NAME` runs one file of `tests/interop/` against a debug build.
+- `just lab` opens a shell for the exercises of [`docs/learn/`](learn/). `just lab --check` runs each exercise.
 - `just fuzz TARGET` runs one target of `fuzz/fuzz_targets/` until a finding. `just check` runs each target for 60 seconds.
 - `just docs` generates `docs/reference/` from the daemon.
 - `just fmt` formats each file. Run it in `nix develop`, or run `nix fmt`.
@@ -15,6 +16,13 @@
 2. Add its format command to the check `source-format` and to the recipe `fmt`.
 3. Add its lint command to the check `source-lint`.
 4. Break one file, and see `just check` fail.
+
+## Add an exercise
+
+1. Write the command in a `bash` block at column 1, and the expected output in a `text` block after it.
+2. Put `...` where the output differs from run to run. A line with only `...` stands for any number of lines.
+3. Put a program of more than a few lines into `docs/learn/examples/`. The Python checks cover that directory.
+4. Run `just lab --check`. Each chapter gets a daemon of its own, and its commands share one shell.
 
 ## Toolchain
 

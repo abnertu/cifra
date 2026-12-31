@@ -172,6 +172,18 @@
                 touch "$out"
               '';
 
+          # Each command in docs/learn/ gives the output that its chapter shows.
+          lab =
+            pkgs.runCommand "operculum-lab"
+              {
+                nativeBuildInputs = interopTools pkgs;
+                TEST_DAEMON = "${operculum}/bin/operculumd --ephemeral";
+              }
+              ''
+                python -B ${self}/scripts/lab.py --check
+                touch "$out"
+              '';
+
           python-types =
             pkgs.runCommand "operculum-python-types"
               {
@@ -186,7 +198,7 @@
           source-format = sourceCheck "source-format" "A file is not formatted. Run `just fmt`." ''
             cargo fmt --all --check
             ruff format --no-cache --check .
-            python scripts/blank-lines.py scripts/reference.py tests
+            python scripts/blank-lines.py docs/learn/examples scripts/lab.py scripts/reference.py tests
             nixfmt --check flake.nix
             rumdl fmt --no-cache --check .
             yamlfmt -lint .github .yamlfmt .yamllint.yml
@@ -223,6 +235,7 @@
             interopTools pkgs
             ++ sourceTools pkgs
             ++ [
+              pkgs.bashInteractive # The shell of `just lab`, with line editing.
               pkgs.cargo-deny
               pkgs.cargo-fuzz
               pkgs.clippy

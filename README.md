@@ -12,7 +12,7 @@ Programs such as Git and Chromium store passwords through the [Secret Service AP
 
 It will protect stored secrets against a stolen disk and against a crash. It cannot protect them against another program of the same user while the keyring is open. The [threat model](docs/threat-model.md) gives the details.
 
-The project also teaches its subject. Each milestone adds chapters with exercises.
+The project also teaches its subject. Each milestone adds [chapters with exercises](docs/learn/).
 
 ## Install
 

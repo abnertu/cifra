@@ -234,17 +234,21 @@ class DaemonTest(unittest.TestCase):
         config = self.home / "bus.conf"
         self.assertIn(ANY_SOCKET, BUS)
         config.write_text(BUS.replace(ANY_SOCKET, f"unix:path={runtime / self.socket}"))
-        bus = subprocess.Popen(
-            ["dbus-daemon", f"--config-file={config}", "--nofork", "--print-address"],
-            stdout=subprocess.PIPE,
-            text=True,
-        )
+        bus_log = self.home / "bus.log"
+        with bus_log.open("w") as log:
+            bus = subprocess.Popen(
+                ["dbus-daemon", f"--config-file={config}", "--nofork", "--print-address"],
+                stdout=subprocess.PIPE,
+                stderr=log,
+                text=True,
+            )
+
         self.addCleanup(bus.wait)
         self.addCleanup(bus.terminate)
         assert bus.stdout
         self.addCleanup(bus.stdout.close)
         address = bus.stdout.readline().strip()
-        self.assertIn(str(self.home), address, "the private bus did not start")
+        self.assertIn(str(self.home), address, f"no private bus: {bus_log.read_text()}")
         os.environ |= {
             "HOME": str(self.home),
             "XDG_RUNTIME_DIR": str(runtime),

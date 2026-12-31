@@ -1,0 +1,20 @@
+# Learn the Secret Service
+
+These chapters explain the subject of the daemon to a programmer who is new to D-Bus and to cryptography.
+
+1. [D-Bus and the objects of the Secret Service](01-dbus-and-objects.md)
+2. [What the session encryption protects, and what it cannot](02-session-encryption.md)
+
+## Run the exercises
+
+Each exercise has a question, a command and the output to expect. In an output, `...` stands for text that differs from run to run.
+
+1. Run `nix develop` in a clone of the repository.
+2. Run `just lab` for each chapter. It opens a shell with the daemon on a private bus.
+3. Run the exercises of the chapter in their order. Later commands use the variables and items of earlier ones.
+4. Compare your answers with the page in [answers](answers/).
+5. Run `exit`. This deletes the items and the temporary home of the lab.
+
+Use synthetic secrets only. The lab cannot reach your own keyring, because its bus is private and starts no other program.
+
+An interactive shell also prints a line such as `[1] 4242` when a command starts or ends in the background. The outputs in the chapters leave it out.

@@ -11,7 +11,7 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
 ignore = ["E501"]
 
 [tool.pyright]
-include = ["scripts/reference.py", "tests"]
+include = ["docs/learn/examples", "scripts/lab.py", "scripts/reference.py", "tests"]
 extraPaths = ["tests/interop"]
 pythonVersion = "3.13"
 typeCheckingMode = "standard"
