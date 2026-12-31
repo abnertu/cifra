@@ -24,4 +24,6 @@ pub use error::Error;
 pub use key_file::KeyFile;
 pub use parts::{Meta, Secret};
 pub use refusal::{Failure, Reason};
-pub use store::{Applied, FileState, Held, KeyFileName, Report, Store, Unlocked, numbers};
+pub use store::{
+    Applied, FileState, Held, KeyFileName, Report, Store, Unlocked, make_directory, numbers,
+};

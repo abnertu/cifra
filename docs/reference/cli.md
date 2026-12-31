@@ -104,13 +104,15 @@ Options:
 ```text
 Provide the Secret Service API to the programs of a session.
 
-Exit status: 0 after a signal, 1 after a fault, 2 for a wrong option, 3 when another program owns org.freedesktop.secrets, 4 when the bus belongs to a login session.
+The collection `login` lives in the store that `cifra init` made, and starts locked. Run `cifra unlock` to open it, and `cifra status` for its state.
 
-Usage: cifrad --ephemeral
+Exit status: 0 after a signal, 1 after a fault, 2 for a wrong option, 3 when another program owns org.freedesktop.secrets, 4 when the bus belongs to a login session, 7 when another program holds the store or the control socket.
+
+Usage: cifrad [OPTIONS]
 
 Options:
       --ephemeral
-          Keep the secrets in memory only, and lose them at the end. No other mode exists yet
+          Keep the secrets in memory only, and lose them at the end. This reads no store and opens no control socket
 
   -h, --help
           Print help (see a summary with '-h')

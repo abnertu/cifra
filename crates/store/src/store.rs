@@ -984,13 +984,17 @@ impl Held {
 /// Make a directory for the user alone, and each missing one above it.
 ///
 /// A power loss can take away a new directory whose parent was not synced.
-fn make_directory(path: &Path) -> Result<(), Error> {
+///
+/// # Errors
+///
+/// `Error::Io`. A directory that exists is no error, and stays as it is.
+pub fn make_directory(path: &Path) -> Result<(), Error> {
     let new: Vec<&Path> = path.ancestors().take_while(|path| !path.exists()).collect();
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(path)
-        .map_err(Error::at("make the data directory"))?;
+        .map_err(Error::at("make the directory"))?;
     for parent in new.into_iter().filter_map(Path::parent) {
         let parent = if parent.as_os_str().is_empty() {
             Path::new(".")
@@ -1002,9 +1006,7 @@ fn make_directory(path: &Path) -> Result<(), Error> {
             // A directory can accept a new entry and still not open for a sync.
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
             Err(error) => {
-                return Err(Error::at("sync the directory above the data directory")(
-                    error,
-                ));
+                return Err(Error::at("sync the directory above the new one")(error));
             }
         }
     }
