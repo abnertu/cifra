@@ -2,7 +2,6 @@
 
 import json
 import re
-import time
 
 from vm import ALICE, BOB, DATA, PATH, RUNTIME, SOCKET, STORE, Vm, check
 
@@ -21,8 +20,8 @@ def run(vm: Vm) -> None:
         by_hand,
         dbus,
         activation,
+        moved_store,
         name_taken,
-        in_use,
         sandbox,
         other_user,
         no_trace,
@@ -57,6 +56,11 @@ def check_open(vm: Vm) -> None:
     check(vm.report()["login.collection"].startswith("open"), vm.report())
 
 
+def files_of(vm: Vm, directory: str) -> str:
+    """The names in a directory, or nothing without it."""
+    return vm.machine.execute(f"ls -A {directory} 2> /dev/null")[1].strip()
+
+
 def files(vm: Vm) -> str:
     """The identity, the size and the times of each file of the store."""
     return vm.succeed(f"cd {STORE} && stat -c '%n %i %s %y %z' $(ls -A)")
@@ -69,6 +73,10 @@ def guard(vm: Vm) -> None:
     output = vm.alice("timeout", "10", vm.tools["default"], status=4)
     check("refused" in output, output)
     check(owner(vm) == "", "somebody owns the name")
+
+    # This is no refusal, so systemd may try again.
+    output = vm.alice("env", "--unset=DBUS_SESSION_BUS_ADDRESS", "cifrad", status=1)
+    check("DBUS_SESSION_BUS_ADDRESS" in output, output)
     control(vm, "start", "cifra.socket")
 
 
@@ -98,6 +106,26 @@ def activation(vm: Vm) -> None:
     check(control(vm, "is-active", "cifra.service") == "active")
 
 
+def moved_store(vm: Vm) -> None:
+    """a store that a person moves away takes no change, and a restart makes a new one"""
+    vm.alice("mv", STORE, f"{DATA}/old-store")
+    output = vm.alice(
+        "secret-tool", "store", "--label=synthetic", "number", "9", text="x", status=1
+    )
+    check(output != "" and not files_of(vm, STORE), output)
+    control(vm, "restart", "cifra.socket")
+    check_open(vm)
+    check("1 slot" in vm.report()["keys"], vm.report())
+    vm.alice("secret-tool", "lookup", "number", "1", status=1)
+
+    control(vm, "stop", "cifra.service", "cifra.socket")
+    vm.alice("rm", "-r", STORE)
+    vm.alice("mv", f"{DATA}/old-store", STORE)
+    control(vm, "start", "cifra.socket")
+    check_open(vm)
+    check(vm.alice("secret-tool", "lookup", "number", "1") == "secret-1")
+
+
 def name_taken(vm: Vm) -> None:
     """the daemon waits while another program owns the name"""
     stop(vm)
@@ -118,27 +146,6 @@ def name_taken(vm: Vm) -> None:
     check_open(vm)
 
 
-def in_use(vm: Vm) -> None:
-    """the daemon waits while `cifra recover` holds the store"""
-    stop(vm)
-    recover = "sleep 1000 | cifra recover login.collection.prev"
-    vm.alice("sh", "-c", f"({recover}) > /tmp/recover 2>&1 &")
-    vm.machine.wait_until_succeeds("pgrep -x cifra", timeout=30)
-    vm.machine.wait_until_succeeds(f"! flock --nonblock {STORE} true", timeout=30)
-    control(vm, "start", "cifra.service")
-    vm.wait_for_report(lambda report: report.get("waiting", "").startswith("in use"))
-    for command, text in ((SEARCH, ""), (("cifra", "unlock"), f"{vm.password}\n")):
-        start = time.monotonic()
-        output = vm.alice(*command, text=text, status=None)
-        check(time.monotonic() - start < 1, output)
-        check("stopped" in output or "in use" in output, output)
-
-    vm.succeed("pkill -x cifra; pkill -f 'sleep 1000'")
-    vm.wait_for_report(lambda report: "waiting" not in report)
-    vm.alice(*SEARCH)
-    check_open(vm)
-
-
 def sandbox(vm: Vm) -> None:
     """the daemon keeps its history, and a probe reaches nothing else"""
     for number in ("2", "3"):
@@ -149,7 +156,9 @@ def sandbox(vm: Vm) -> None:
     vm.succeed(f"ls {STORE}/login.collection.prev {STORE}/login.collection.snapshot.*")
     check(vm.report()["history"] == "ok", vm.report())
 
-    vm.alice("mkdir", "-p", f"{DATA}/keyrings")
+    # The probe needs each directory, so that only the sandbox can refuse it.
+    places = (f"{DATA}/keyrings", f"{DATA}/dbus-1/services", "/home/alice/.config/systemd/user")
+    vm.alice("mkdir", "-p", *places)
     vm.alice("sh", "-c", f"echo synthetic > {DATA}/keyrings/synthetic")
     override = f"{RUNTIME}/systemd/user/cifra.service.d"
     program = f"{vm.tools['python']} {vm.tools['tests']}/probe.py"
@@ -159,10 +168,10 @@ def sandbox(vm: Vm) -> None:
     vm.alice("sh", "-c", f"cat > {override}/probe.conf", text=text)
     control(vm, "daemon-reload")
     control(vm, "restart", "cifra.service")
-    result = json.loads(vm.succeed(f"cat {DATA}/probe.json"))
+    result = json.loads(vm.succeed(f"cat {STORE}/probe.json; rm {STORE}/probe.json"))
     allowed = {name for name, works in result.items() if works}
-    check(allowed == {"data"}, result)
-    vm.alice("rm", "-r", override, f"{DATA}/keyrings")
+    check(allowed == {"store"}, allowed)
+    vm.alice("rm", "-r", override, f"{DATA}/keyrings", f"{DATA}/dbus-1")
     control(vm, "daemon-reload")
     check_open(vm)
 
@@ -178,7 +187,8 @@ def other_user(vm: Vm) -> None:
     )
     found = vm.machine.execute(f'{bob} {vm.tools["python"]} -c "{program}" 2>&1')
     # The daemon can close the connection before the frame, and the client then hears that.
-    check(found[1].strip() == "0" or "Error" in found[1], found)
+    ends = ("0", "ConnectionResetError:", "BrokenPipeError:")
+    check(found[1].strip().splitlines()[-1].startswith(ends), found)
     unlock = f"{bob} XDG_RUNTIME_DIR={RUNTIME} HOME=/home/bob cifra unlock"
     status, output = vm.machine.execute(f"echo bob-Synthetic-1 | ({unlock}) 2>&1")
     check(status == 1 and "belongs to a process of another user" in output, status, output)

@@ -7,7 +7,7 @@ from vm import ALICE, SOCKET, STORE, Result, Vm, check
 
 # The helper ends after 20 seconds.
 LONGEST = 25
-# A login and `sudo` do not start the helper. This leaves room for a slow machine.
+# `sudo` does not start the helper. This leaves room for a slow machine.
 USUAL = 10
 
 Fault = Callable[[Vm], AbstractContextManager[None]]
@@ -16,6 +16,10 @@ Fault = Callable[[Vm], AbstractContextManager[None]]
 def run(vm: Vm) -> None:
     vm.machine.wait_for_unit(f"user@{ALICE}.service")
     vm.machine.wait_until_succeeds(f"test -S {SOCKET}", timeout=60)
+    with vm.subtest("no_line: `sudo` does not start the helper"):
+        fresh(vm)
+        assert_no_line(vm)
+
     faults = (missing_helper, crashing_helper, stopped_daemon, no_daemon, refused_store, full_disk)
     for number, fault in enumerate(faults):
         with vm.subtest(f"no_lockout: {fault.__doc__}"):
@@ -50,11 +54,15 @@ def assert_no_lockout(vm: Vm, new: str) -> None:
     vm.password = new
     check_time(vm.pam("lock", new), LONGEST)
     check_time(vm.pam("lock", old), LONGEST, is_success=False)
-    # The PAM service of a terminal, with its session.
-    login = (vm.tools["pamtester"], "login", "alice", "authenticate", "acct_mgmt")
-    session = ("open_session", "close_session")
-    check_time(vm.converse(*login, *session, answers=(new,), user=0), USUAL)
-    check_time(vm.converse("sudo", "--reset-timestamp", "id", answers=(new,)), USUAL)
+
+
+def assert_no_line(vm: Vm) -> None:
+    """`sudo` has no line of Cifra, so it does not wait for a daemon that hangs.
+
+    `login` needs no row. It runs PAM as root, and the helper sends nothing for root.
+    """
+    with stopped_daemon(vm):
+        check_time(vm.converse("sudo", "--reset-timestamp", "id", answers=(vm.password,)), USUAL)
 
 
 @contextmanager

@@ -23,6 +23,8 @@ This document states what the finished daemon protects and what it does not. It 
 - A file shows the item IDs, the times and a salted hash of each attribute pair. A list of likely attributes can match those hashes.
 - A person who can write the directory can put an older file back.
 - An old password of the login opens the store until the next unlock of the screen with the new one. A mistyped password of `cifra repair-password` does the same.
+- A program of the same user can replace the control socket and take the next password of the login, at an unlock of the screen or at `passwd`. The helper checks the user of the other side, and not its program. That password can also give the rights of root, through `sudo`.
+- The sandbox does not hold a daemon that an attacker controls. The daemon needs the session bus, and the user manager on that bus starts programs outside of the sandbox. The sandbox stops a direct write to other files, and the network.
 - While the keyring is open, the daemon keeps the master key to add a password.
 - A program of the same user can add a password to an open keyring. A copy of that key file then opens each later collection file, also after the slot is gone from the store.
 - A password change keeps the master key. An old copy of the key file, with the old password, opens later collection files too. After a leak of both, change the secrets at their services.

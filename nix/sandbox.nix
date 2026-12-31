@@ -12,7 +12,10 @@
   # systemd leaves /home and /run/user writable here, and `ProtectHome` closes them.
   "ProtectSystem=strict"
   "ProtectHome=read-only"
-  # The parent and not the store. A mount of the store would hide that somebody replaced it.
-  "ReadWritePaths=%D"
+  # Only the store. The rest of the data directory holds units and D-Bus files, which the session
+  # starts outside of this sandbox. `cifra.socket` makes the directory first.
+  "ReadWritePaths=%D/cifra"
   "InaccessiblePaths=-%D/keyrings"
+  # `ProtectSystem` leaves these two writable.
+  "InaccessiblePaths=-/dev/shm -/dev/mqueue"
 ]

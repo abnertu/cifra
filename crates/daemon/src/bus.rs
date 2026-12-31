@@ -24,8 +24,15 @@ const NAME: &str = "org.freedesktop.secrets";
 /// also refuses an address that it cannot compare with the bus of the login session. The feature
 /// `fixture` takes the guard away, for the package that only a test machine installs.
 pub async fn connect() -> Result<Connection, Failure> {
-    let socket = socket().ok_or(Failure::LoginBus)?;
-    if !cfg!(feature = "fixture") && login_sockets().any(|login| is_same_file(&socket, &login)) {
+    let is_guarded = !cfg!(feature = "fixture");
+    let socket = socket().ok_or_else(|| {
+        if is_guarded {
+            Failure::LoginBus
+        } else {
+            Failure::Fault("DBUS_SESSION_BUS_ADDRESS names no single socket file".to_owned())
+        }
+    })?;
+    if is_guarded && login_sockets().any(|login| is_same_file(&socket, &login)) {
         return Err(Failure::LoginBus);
     }
 

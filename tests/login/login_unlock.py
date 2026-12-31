@@ -98,7 +98,7 @@ def unknown_password(vm: Vm) -> None:
     vm.alice("cifra", "lock")
     change(vm, "alice-Synthetic-4")
     vm.alice("mv", STORE, f"{DATA}/old-store")
-    vm.alice("systemctl", "--user", "restart", "cifra.service")
+    vm.alice("systemctl", "--user", "restart", "cifra.socket")
     check(vm.pam("lock", vm.password).status == 0)
     report = vm.report()
     check(report["last unlock"] == "ok" and "1 slot" in report["keys"], report)

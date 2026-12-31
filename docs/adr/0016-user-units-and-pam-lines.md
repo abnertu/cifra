@@ -29,11 +29,13 @@ systemd can pass a socket as a numbered descriptor or as standard input. A numbe
 
 A daemon that ends while the name is taken starts again with each client, until systemd stops the unit. So it stays, opens no file of the store, and answers each call at once with an error. `status` names the cause.
 
-### The sandbox has each directive that the daemon can bear
+### The sandbox keeps each directive of the list
 
-A NixOS machine and an Arch Linux container showed that the daemon can write, link, lock and serve with each directive in `nix/sandbox.nix`. None was dropped.
+A NixOS machine and an Arch Linux container showed that the daemon can write, link, lock and serve with each directive in `nix/sandbox.nix`.
 
-`cifra.socket` makes the data directory. The service cannot do it, because its sandbox needs the directory first.
+- The daemon writes only to the directory of the store. The rest of `$XDG_DATA_HOME` holds units and D-Bus files, which the session starts outside of the sandbox.
+- `cifra.socket` makes the directory of the store. The service cannot do it, because its sandbox needs the directory first.
+- The check `login-units` runs a probe with these directives. Without one of them, the probe reaches something more. Only `SystemCallArchitectures` has no such evidence, because the probe has no program of another architecture.
 
 ## Consequences
 

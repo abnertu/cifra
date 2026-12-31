@@ -2,7 +2,7 @@
 
 `cifra` opens, locks and asks the daemon through the socket `$XDG_RUNTIME_DIR/cifra/control`. The directory has mode 0700 and the socket has mode 0600. A daemon with `--ephemeral` has no socket.
 
-- The daemon makes the socket itself, after it holds the store. Before that, it connects to the path. When somebody accepts, it exits with 7 and changes nothing. That can also be systemd, which listens for a daemon that does not run yet.
+- The daemon makes the socket itself, after it holds the store. Before that, it connects to the path. When somebody listens there, it exits with 7 and changes nothing. That can also be systemd for `cifra.socket`. The connection then starts `cifra.service`.
 - With `--listen-on-stdin`, it takes a listening socket as standard input, from a unit with `StandardInput=socket`. It then [waits](#a-daemon-that-waits) in the place of an exit with 3 or 7.
 - Its memory stays out of core dumps, and no other program of the user can read it.
 
@@ -119,7 +119,7 @@ The next unlock of the screen removes the old password from the store.
 If nobody knows the old password, such as after a reset by root:
 
 1. Move the directory of the store to another place. Do not delete it.
-2. Restart the daemon, with `systemctl --user restart cifra.service` for a unit.
+2. Restart the daemon. For the units, run `systemctl --user restart cifra.socket`, which also makes the directory again.
 3. Unlock the screen. This makes an empty store.
 
 The old store opens again when its password comes back.

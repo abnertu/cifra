@@ -1,0 +1,33 @@
+name: Check the Arch Pin
+
+# The date of the Arch packages gets old without a commit. So this runs each day, and apart from
+# Validate, whose result changes only with a commit.
+on:
+  schedule:
+    - cron: "37 4 * * *"
+  push:
+    branches: [main]
+    paths: &paths
+      - checks/arch.json
+      - scripts/arch_pin.py
+      - .github/workflows/check-arch-pin.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check_arch_pin:
+    name: Check the Age of the Arch Packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check Out Source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the Age
+        run: python3 scripts/arch_pin.py check-age

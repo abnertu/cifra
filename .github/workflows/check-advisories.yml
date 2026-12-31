@@ -1,7 +1,7 @@
 name: Check Advisories
 
-# A new advisory can hit a commit that passed, and the date of the Arch packages gets old. So this
-# runs each day, and apart from Validate, whose result changes only with a commit.
+# A new advisory can hit a commit that passed. So this runs each day, and apart from
+# Validate, whose result changes only with a commit.
 on:
   schedule:
     - cron: "17 4 * * *"
@@ -10,15 +10,11 @@ on:
     paths:
       - Cargo.lock
       - deny.toml
-      - checks/arch.json
-      - scripts/arch_pin.py
       - .github/workflows/check-advisories.yml
   pull_request:
     paths:
       - Cargo.lock
       - deny.toml
-      - checks/arch.json
-      - scripts/arch_pin.py
       - .github/workflows/check-advisories.yml
   workflow_dispatch:
 
@@ -41,16 +37,3 @@ jobs:
 
       - name: Check the Advisories
         run: nix develop --command just advisories
-
-  check_arch_pin:
-    name: Check the Age of the Arch Packages
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Check Out Source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check the Age
-        run: python3 scripts/arch_pin.py check-age
