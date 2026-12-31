@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Open the shell for the exercises of docs/learn/, or run each exercise.
 
-The shell has a private bus with the daemon on it, and a temporary home. `just lab`
+The shell has a private bus with the daemon on it, a temporary home, and `operculum`
+in its `PATH`. `just lab`
 runs this program. `TEST_DAEMON` holds the command of the daemon, as for the
 interop tests.
 
@@ -26,7 +27,7 @@ REPO = Path(__file__).resolve().parent.parent
 INTEROP = REPO / "tests" / "interop"
 sys.path.insert(0, str(INTEROP))
 
-from harness import DaemonTest  # noqa: E402
+from harness import DAEMON, DaemonTest  # noqa: E402
 
 FENCE = re.compile(r"^```(\w*)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 ANY = "..."
@@ -88,6 +89,8 @@ def open_lab() -> Iterator[Path]:
         os.environ |= {
             "HISTFILE": str(daemon.home / "history"),
             "LC_ALL": "C.UTF-8",
+            # One build puts `operculum` beside the daemon.
+            "PATH": f"{Path(DAEMON[0]).parent}{os.pathsep}{os.environ['PATH']}",
             "PS1": "lab$ ",
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPATH": str(INTEROP),
