@@ -6,11 +6,17 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::arithmetic_side_effects)]
 
+mod collection_file;
 mod cursor;
 mod envelope;
+#[doc(hidden)]
+pub mod fuzzing;
 mod key_file;
 pub mod limits;
+mod parts;
 mod refusal;
 
+pub use collection_file::{Collection, CollectionFile, ItemInfo};
 pub use key_file::KeyFile;
+pub use parts::{Meta, Secret};
 pub use refusal::{Failure, Reason};

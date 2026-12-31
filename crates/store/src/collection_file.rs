@@ -1,0 +1,606 @@
+//! The collection file: the open fields of a collection, and its items with two sealed parts.
+
+use operculum_crypto::{MacKey, MasterKey, SealKey, Sealed, SecretBytes, index_hash, random};
+
+use crate::cursor::Cursor;
+use crate::envelope::{self, VERSION};
+use crate::parts::{self, Meta, Secret};
+use crate::{Failure, Reason, limits};
+
+/// The first bytes of a collection file.
+pub const MAGIC: [u8; 8] = *b"\x89OPC\r\n\x1a\n";
+const STORE_ID: usize = 16;
+const TAG: usize = 16;
+const BLOCK: usize = 64;
+
+/// The two sealed parts of an item. The number is in the associated data.
+#[derive(Clone, Copy)]
+enum Part {
+    Meta = 1,
+    Secret = 2,
+}
+
+/// The fields before the items.
+#[derive(Clone)]
+struct Header {
+    store_id: [u8; STORE_ID],
+    file_id: u64,
+    generation: u64,
+    created: u64,
+    modified: u64,
+    index_salt: [u8; 16],
+    next_id: u64,
+    name: String,
+    label: String,
+}
+
+impl Header {
+    fn read(fields: &mut Cursor<'_>) -> Result<Self, Reason> {
+        let header = Self {
+            store_id: fields.array()?,
+            file_id: fields.u64()?,
+            generation: fields.u64()?,
+            created: fields.u64()?,
+            modified: fields.u64()?,
+            index_salt: fields.array()?,
+            next_id: fields.u64()?,
+            name: {
+                let size = usize::from(fields.u8()?);
+                if !(1..=limits::COLLECTION_NAME).contains(&size) {
+                    return Err(Reason::Limit);
+                }
+
+                read_text(fields, size)?
+            },
+            label: {
+                let size = usize::from(fields.u16()?);
+                if size > limits::LABEL {
+                    return Err(Reason::Limit);
+                }
+
+                read_text(fields, size)?
+            },
+        };
+        let counters = 1..=limits::COUNTER;
+        if !counters.contains(&header.generation) || !counters.contains(&header.next_id) {
+            return Err(Reason::Limit);
+        }
+
+        if !is_name(&header.name) || header.label.contains('\0') {
+            return Err(Reason::Text);
+        }
+
+        Ok(header)
+    }
+
+    /// Write the fields, with the generation after this one.
+    fn write(&self, generation: u64) -> Result<Vec<u8>, Failure> {
+        let mut body = Vec::from(MAGIC);
+        body.extend(VERSION);
+        body.extend(self.store_id);
+        for number in [self.file_id, generation, self.created, self.modified] {
+            body.extend(number.to_le_bytes());
+        }
+
+        body.extend(self.index_salt);
+        body.extend(self.next_id.to_le_bytes());
+        body.push(parts::length(self.name.len())?);
+        body.extend(self.name.as_bytes());
+        body.extend(parts::length::<u16>(self.label.len())?.to_le_bytes());
+        body.extend(self.label.as_bytes());
+
+        Ok(body)
+    }
+
+    /// The data that binds a part to its place.
+    fn associated_data(&self, item: u64, part: Part) -> Vec<u8> {
+        let mut data = Vec::from(MAGIC);
+        data.extend(VERSION);
+        data.extend(self.store_id);
+        data.extend(self.file_id.to_le_bytes());
+        data.extend(item.to_le_bytes());
+        data.push(part as u8);
+
+        data
+    }
+
+    /// The hashes of the attributes as they stand in the file.
+    fn index(&self, meta: &Meta) -> Result<Vec<[u8; 32]>, Failure> {
+        let mut hashes = meta
+            .attributes()
+            .map(|(name, value)| {
+                let pair = parts::encode_pair(name, value)?;
+
+                Ok(index_hash(&self.index_salt, &pair))
+            })
+            .collect::<Result<Vec<_>, Failure>>()?;
+        hashes.sort_unstable();
+
+        Ok(hashes)
+    }
+}
+
+/// Whether `name` can be the name of a collection.
+fn is_name(name: &str) -> bool {
+    (1..=limits::COLLECTION_NAME).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn read_text(fields: &mut Cursor<'_>, size: usize) -> Result<String, Reason> {
+    let bytes = fields.take(size)?;
+
+    str::from_utf8(bytes)
+        .map(str::to_owned)
+        .map_err(|_| Reason::Text)
+}
+
+/// An item with its two parts still sealed.
+#[derive(Clone)]
+struct StoredItem {
+    id: u64,
+    created: u64,
+    modified: u64,
+    hashes: Vec<[u8; 32]>,
+    meta: Sealed,
+    secret: Sealed,
+}
+
+impl StoredItem {
+    fn read(fields: &mut Cursor<'_>) -> Result<Self, Reason> {
+        let (id, created, modified) = (fields.u64()?, fields.u64()?, fields.u64()?);
+        let count = usize::from(fields.u16()?);
+        if count > limits::ATTRIBUTES {
+            return Err(Reason::Limit);
+        }
+
+        let hashes = (0..count)
+            .map(|_| fields.array())
+            .collect::<Result<Vec<_>, _>>()?;
+        if !hashes.is_sorted_by(|one, other| one < other) {
+            return Err(Reason::Order);
+        }
+
+        Ok(Self {
+            id,
+            created,
+            modified,
+            hashes,
+            meta: read_part(fields, limits::SEALED_META)?,
+            secret: read_part(fields, limits::SEALED_SECRET)?,
+        })
+    }
+
+    fn write(&self, body: &mut Vec<u8>) -> Result<(), Failure> {
+        for number in [self.id, self.created, self.modified] {
+            body.extend(number.to_le_bytes());
+        }
+
+        body.extend(parts::length::<u16>(self.hashes.len())?.to_le_bytes());
+        body.extend(self.hashes.as_flattened());
+        for part in [&self.meta, &self.secret] {
+            body.extend(part.nonce);
+            body.extend(parts::length::<u32>(part.bytes.len())?.to_le_bytes());
+            body.extend(&part.bytes);
+        }
+
+        Ok(())
+    }
+}
+
+fn read_part(fields: &mut Cursor<'_>, largest: usize) -> Result<Sealed, Reason> {
+    let nonce = fields.array()?;
+    let size = usize::try_from(fields.u32()?).map_err(|_| Reason::Limit)?;
+    if !(limits::SEALED..=largest).contains(&size) {
+        return Err(Reason::Limit);
+    }
+
+    if size
+        .checked_sub(TAG)
+        .is_none_or(|padded| !padded.is_multiple_of(BLOCK))
+    {
+        return Err(Reason::Length);
+    }
+
+    Ok(Sealed {
+        nonce,
+        bytes: fields.take(size)?.to_vec(),
+    })
+}
+
+/// A collection file that passed the checks without a key, but the comparison with its place.
+pub struct CollectionFile<'a> {
+    header: Header,
+    items: Vec<StoredItem>,
+    body: &'a [u8],
+    mac: &'a [u8; 32],
+}
+
+impl<'a> CollectionFile<'a> {
+    /// Read a collection file.
+    ///
+    /// # Errors
+    ///
+    /// The reason to refuse the bytes.
+    pub fn parse(bytes: &'a [u8]) -> Result<Self, Reason> {
+        let file = envelope::split(bytes, MAGIC, limits::COLLECTION_FILE)?;
+        let mut fields = file.fields;
+        let header = Header::read(&mut fields)?;
+        let count = usize::try_from(fields.u32()?).map_err(|_| Reason::Limit)?;
+        if count > limits::ITEMS {
+            return Err(Reason::Limit);
+        }
+
+        // The list grows with the items that are there. The count alone reserves nothing.
+        let mut items: Vec<StoredItem> = Vec::new();
+        for _ in 0..count {
+            let item = StoredItem::read(&mut fields)?;
+            let before = items.last().map_or(0, |item| item.id);
+            if item.id <= before || item.id >= header.next_id {
+                return Err(Reason::Order);
+            }
+
+            items.push(item);
+        }
+
+        fields.end()?;
+
+        Ok(Self {
+            header,
+            items,
+            body: file.body,
+            mac: file.mac,
+        })
+    }
+
+    /// Check that the file belongs to this store and has the name of its collection.
+    ///
+    /// # Errors
+    ///
+    /// `Reason::Foreign` when one of them differs.
+    pub fn check_place(&self, name: &str, store_id: &[u8; STORE_ID]) -> Result<(), Reason> {
+        if self.header.name == name && self.header.store_id == *store_id {
+            Ok(())
+        } else {
+            Err(Reason::Foreign)
+        }
+    }
+
+    /// Check the MAC, and open the label and the attributes of each item.
+    ///
+    /// This opens no secret. The MAC covers their bytes already.
+    ///
+    /// # Errors
+    ///
+    /// The reason to refuse the file, or `Failure::Fault`.
+    pub fn open(
+        self,
+        name: &str,
+        store_id: &[u8; STORE_ID],
+        master: &MasterKey,
+    ) -> Result<Collection, Failure> {
+        self.check_place(name, store_id)?;
+        let mac = master.collection_mac(self.header.file_id)?;
+        if !mac.verify(self.body, self.mac) {
+            return Err(Reason::Mac.into());
+        }
+
+        let collection = Collection {
+            seal: master.collection_seal(self.header.file_id)?,
+            mac,
+            header: self.header,
+            items: self.items,
+        };
+        for item in &collection.items {
+            let meta = collection.open_meta(item)?;
+            if collection.header.index(&meta)? != item.hashes {
+                return Err(Reason::Index.into());
+            }
+        }
+
+        Ok(collection)
+    }
+
+    /// The ID that separates the keys of this file from those of each other one.
+    #[must_use]
+    pub fn file_id(&self) -> u64 {
+        self.header.file_id
+    }
+
+    /// The count of the writes, from 1.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.header.generation
+    }
+
+    /// The number of items.
+    #[must_use]
+    pub fn items(&self) -> usize {
+        self.items.len()
+    }
+}
+
+/// The open fields of an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ItemInfo {
+    /// The ID, which no other item of the collection ever gets.
+    pub id: u64,
+    /// The seconds since 1970 at the creation.
+    pub created: u64,
+    /// The seconds since 1970 at the last change.
+    pub modified: u64,
+}
+
+/// An open collection. Its secrets stay sealed until a call asks for one.
+pub struct Collection {
+    header: Header,
+    items: Vec<StoredItem>,
+    seal: SealKey,
+    mac: MacKey,
+}
+
+impl Collection {
+    /// Make an empty collection that no file holds yet.
+    ///
+    /// # Errors
+    ///
+    /// `Failure::Invalid` for a name or a label that the format does not accept, and
+    /// `Failure::Fault`.
+    pub fn create(
+        name: &str,
+        label: &str,
+        store_id: &[u8; STORE_ID],
+        master: &MasterKey,
+        time: u64,
+    ) -> Result<Self, Failure> {
+        if !is_name(name) {
+            return Err(Failure::Invalid(
+                "a collection name has 1 to 64 letters, digits and underscores",
+            ));
+        }
+
+        if label.len() > limits::LABEL || label.contains('\0') {
+            return Err(Failure::Invalid(
+                "a label has at most 1024 bytes and no byte 0",
+            ));
+        }
+
+        let mut file_id = [0; 8];
+        random(&mut file_id);
+        let file_id = u64::from_le_bytes(file_id);
+        let mut index_salt = [0; 16];
+        random(&mut index_salt);
+
+        Ok(Self {
+            seal: master.collection_seal(file_id)?,
+            mac: master.collection_mac(file_id)?,
+            header: Header {
+                store_id: *store_id,
+                file_id,
+                generation: 0,
+                created: time,
+                modified: time,
+                index_salt,
+                next_id: 1,
+                name: name.to_owned(),
+                label: label.to_owned(),
+            },
+            items: Vec::new(),
+        })
+    }
+
+    /// The name, which is that of the file too.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.header.name
+    }
+
+    /// The label, which the file shows without a password.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.header.label
+    }
+
+    /// The seconds since 1970 at the creation.
+    #[must_use]
+    pub fn created(&self) -> u64 {
+        self.header.created
+    }
+
+    /// The seconds since 1970 at the last change.
+    #[must_use]
+    pub fn modified(&self) -> u64 {
+        self.header.modified
+    }
+
+    /// The generation of the file that holds this state or the one before the changes. It is 0
+    /// before the first write.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.header.generation
+    }
+
+    /// The items, ascending by ID.
+    #[must_use]
+    pub fn items(&self) -> impl ExactSizeIterator<Item = ItemInfo> {
+        self.items.iter().map(|item| ItemInfo {
+            id: item.id,
+            created: item.created,
+            modified: item.modified,
+        })
+    }
+
+    /// Open the label and the attributes of an item.
+    ///
+    /// # Errors
+    ///
+    /// `Failure::Invalid` when no item has this ID, or `Reason::Sealed`.
+    pub fn meta(&self, id: u64) -> Result<Meta, Failure> {
+        Ok(self.open_meta(self.find(id)?)?)
+    }
+
+    /// Open the secret of an item. Drop it after its request.
+    ///
+    /// # Errors
+    ///
+    /// `Failure::Invalid` when no item has this ID, or `Reason::Sealed`.
+    pub fn secret(&self, id: u64) -> Result<Secret, Failure> {
+        Ok(self.open_secret(self.find(id)?)?)
+    }
+
+    /// Open each secret one time, to find a part that does not open.
+    ///
+    /// # Errors
+    ///
+    /// `Reason::Sealed`.
+    pub fn check_all(&self) -> Result<(), Reason> {
+        self.items
+            .iter()
+            .try_for_each(|item| self.open_secret(item).map(drop))
+    }
+
+    /// Add an item. Returns its new ID.
+    ///
+    /// # Errors
+    ///
+    /// `Failure::Invalid` when the collection has no place or no ID left.
+    pub fn insert(&mut self, meta: &Meta, secret: &Secret, time: u64) -> Result<u64, Failure> {
+        let id = self.header.next_id;
+        if self.items.len() >= limits::ITEMS || id >= limits::COUNTER {
+            return Err(Failure::Invalid("the collection is full"));
+        }
+
+        let item = StoredItem {
+            id,
+            created: time,
+            modified: time,
+            hashes: self.header.index(meta)?,
+            meta: self.seal_part(id, Part::Meta, &meta.encode()?)?,
+            secret: self.seal_part(id, Part::Secret, &secret.encode()?)?,
+        };
+        self.items.push(item);
+        self.header.next_id = id.saturating_add(1);
+        self.header.modified = time;
+
+        Ok(id)
+    }
+
+    /// Change the parts of an item that are given. The other part keeps its bytes.
+    ///
+    /// # Errors
+    ///
+    /// `Failure::Invalid` when no item has this ID.
+    pub fn replace(
+        &mut self,
+        id: u64,
+        meta: Option<&Meta>,
+        secret: Option<&Secret>,
+        time: u64,
+    ) -> Result<(), Failure> {
+        let mut item = self.find(id)?.clone();
+        if let Some(meta) = meta {
+            item.hashes = self.header.index(meta)?;
+            item.meta = self.seal_part(id, Part::Meta, &meta.encode()?)?;
+        }
+
+        if let Some(secret) = secret {
+            item.secret = self.seal_part(id, Part::Secret, &secret.encode()?)?;
+        }
+
+        item.modified = time;
+        if let Some(place) = self.items.iter_mut().find(|item| item.id == id) {
+            *place = item;
+        }
+
+        self.header.modified = time;
+
+        Ok(())
+    }
+
+    /// Remove an item. Its ID never comes back.
+    ///
+    /// # Errors
+    ///
+    /// `Failure::Invalid` when no item has this ID.
+    pub fn remove(&mut self, id: u64, time: u64) -> Result<(), Failure> {
+        self.find(id)?;
+        self.items.retain(|item| item.id != id);
+        self.header.modified = time;
+
+        Ok(())
+    }
+
+    /// The bytes of the file with the next generation.
+    ///
+    /// # Errors
+    ///
+    /// `Failure::Invalid` when the file is too large or the last generation is reached.
+    pub fn encode(&self) -> Result<Vec<u8>, Failure> {
+        let generation = self.next_generation()?;
+        let mut body = self.header.write(generation)?;
+        body.extend(parts::length::<u32>(self.items.len())?.to_le_bytes());
+        for item in &self.items {
+            item.write(&mut body)?;
+        }
+
+        let bytes = envelope::finish(body, &self.mac);
+        if bytes.len() > limits::COLLECTION_FILE {
+            return Err(Failure::Invalid("a collection file has at most 64 MiB"));
+        }
+
+        // A file that the reader refuses must never replace a good one.
+        let file = CollectionFile::parse(&bytes)?;
+        file.check_place(&self.header.name, &self.header.store_id)?;
+        if !self.mac.verify(file.body, file.mac) {
+            return Err(Reason::Mac.into());
+        }
+
+        Ok(bytes)
+    }
+
+    fn next_generation(&self) -> Result<u64, Failure> {
+        let next = self.header.generation.saturating_add(1);
+        if next > limits::COUNTER {
+            return Err(Failure::Invalid("the last generation is reached"));
+        }
+
+        Ok(next)
+    }
+
+    fn find(&self, id: u64) -> Result<&StoredItem, Failure> {
+        self.items
+            .iter()
+            .find(|item| item.id == id)
+            .ok_or(Failure::Invalid("the collection has no item with this ID"))
+    }
+
+    fn open_meta(&self, item: &StoredItem) -> Result<Meta, Reason> {
+        Meta::decode(self.open_part(item.id, Part::Meta, &item.meta)?.expose())
+    }
+
+    fn open_secret(&self, item: &StoredItem) -> Result<Secret, Reason> {
+        Secret::decode(
+            self.open_part(item.id, Part::Secret, &item.secret)?
+                .expose(),
+        )
+    }
+
+    fn open_part(&self, id: u64, part: Part, sealed: &Sealed) -> Result<SecretBytes, Reason> {
+        self.seal
+            .open(sealed, &self.header.associated_data(id, part))
+            .ok_or(Reason::Sealed)
+    }
+
+    /// Seal a part with a new nonce, and open it again.
+    fn seal_part(&self, id: u64, part: Part, plain: &[u8]) -> Result<Sealed, Failure> {
+        let sealed = self
+            .seal
+            .seal(plain, &self.header.associated_data(id, part));
+        if self.open_part(id, part, &sealed)?.expose() != plain {
+            return Err(Reason::Sealed.into());
+        }
+
+        Ok(sealed)
+    }
+}

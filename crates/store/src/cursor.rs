@@ -36,6 +36,10 @@ impl<'a> Cursor<'a> {
         self.array().map(u8::from_le_bytes)
     }
 
+    pub fn u16(&mut self) -> Result<u16, Reason> {
+        self.array().map(u16::from_le_bytes)
+    }
+
     pub fn u32(&mut self) -> Result<u32, Reason> {
         self.array().map(u32::from_le_bytes)
     }
