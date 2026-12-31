@@ -31,6 +31,8 @@ IMAGE = f"localhost/{NAME}"
 # A download that stalls ends here, and the second try keeps the finished layers.
 BUILD_SECONDS = 600
 START_SECONDS = 60
+# podman 6.2.1 once kept the client of a finished command for 4 minutes.
+POLL_SECONDS = 30
 
 CONTAINERFILE = """
 FROM {image}
@@ -65,11 +67,11 @@ class Podman:
     def __init__(self, name: str) -> None:
         self.name = name
 
-    def execute(self, command: str) -> tuple[int, str]:
+    def execute(self, command: str, timeout: int = 900) -> tuple[int, str]:
         result = subprocess.run(
             ["podman", "exec", self.name, "bash", "-o", "pipefail", "-c", command],
             stdout=subprocess.PIPE,
-            timeout=900,
+            timeout=timeout,
         )
 
         return result.returncode, result.stdout.decode(errors="replace")
@@ -88,7 +90,11 @@ class Podman:
     def wait_until_succeeds(self, command: str, timeout: int = 900) -> str:
         end = time.monotonic() + timeout
         while True:
-            status, output = self.execute(command)
+            try:
+                status, output = self.execute(command, timeout=POLL_SECONDS)
+            except subprocess.TimeoutExpired:
+                status, output = 124, "the call did not end"
+
             if status == 0:
                 return output
 

@@ -155,7 +155,9 @@ class Vm:
 
         return Result(**json.loads(self.succeed(f"cat {background}")))
 
-    def pam(self, service: str, password: str, *acts: str, user: str = "alice") -> Result:
+    def pam(
+        self, service: str, password: str, *acts: str, user: str = "alice", background: str = ""
+    ) -> Result:
         """Run a PAM service as alice, as a lock screen does."""
         return self.converse(
             self.tools["pamtester"],
@@ -163,6 +165,7 @@ class Vm:
             user,
             *(acts or ("authenticate",)),
             answers=(password,) * 3,
+            background=background,
         )
 
     def passwd(self, new: str, *, old: str | None = None, background: str = "") -> Result:

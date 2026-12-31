@@ -149,10 +149,11 @@ def many_starts(vm: Vm) -> None:
     check_open(vm)
 
     # The sandbox needs the directory of the store, so each start fails while it is away.
+    show = ("systemctl", "--user", "show", "--value", "cifra.service")
+    started = vm.alice(*show, "--property=ActiveEnterTimestampMonotonic")
     old = f"{DATA}/old-store"
     vm.alice("mv", STORE, old)
     vm.alice("systemctl", "--user", "restart", "cifra.service", status=None)
-    show = ("systemctl", "--user", "show", "--value", "cifra.service")
     delay = vm.as_alice(*show, "--property=RestartUSecNext")
     vm.machine.wait_until_succeeds(f'test "$({delay})" = 10s', timeout=60)
     # After 2, 3 and 6 seconds. A pace of 2 seconds has twice as many starts in this time.
@@ -161,10 +162,16 @@ def many_starts(vm: Vm) -> None:
 
     result = vm.pam("lock", vm.password)
     check(result.status == 0 and result.seconds < 25, result)
-    # The helper waits for the next start.
+    # systemd sets this time when the program runs in its sandbox. No failed start gets that far.
+    last = vm.alice(*show, "--property=ActiveEnterTimestampMonotonic")
+    check(last == started, last, started)
+    # The helper runs before the directory is back, so it waits for the next start.
+    vm.pam("lock", vm.password, background="/tmp/lock")
+    vm.machine.wait_until_succeeds("pgrep -x cifra", timeout=30)
     vm.alice("mv", old, STORE)
-    vm.succeed("! pgrep -x cifrad")
-    check_open(vm)
+    result = vm.finish("/tmp/lock")
+    check(result.status == 0, result)
+    check(vm.report()["login.collection"].startswith("open"), vm.report())
 
     # A start by a person begins with the short delay again.
     control(vm, "restart", "cifra.service")
