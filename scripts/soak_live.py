@@ -643,7 +643,8 @@ class Live(Run):
             stderr=subprocess.STDOUT,
         ) as helper:
             assert helper.stdin and helper.stdout
-            with helper.stdin:
+            # A helper that ends early does not read it. Its status says why.
+            with suppress(BrokenPipeError), helper.stdin:
                 helper.stdin.write(password)
 
             is_seen = watch.wait(self.random.randint(1, 2), HELPER_LIMIT)
