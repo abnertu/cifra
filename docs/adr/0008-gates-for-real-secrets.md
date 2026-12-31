@@ -28,6 +28,10 @@ The first version of this ADR asked for 4 weeks and 28 nights. On 2026-12-31, th
 - A growth of memory or descriptors that is too slow for the limits.
 - An update of the system, the kernel or a client while the store is in use.
 - Many suspends, restarts and days with a switched-off machine.
+- A fault that comes less often than about once in 2 days.
+- A fault of another system state. The 28 runs of gate 4 use one commit, so they share one state of the system.
+
+A new try is cheap now, so an occasional fault can pass at a later one. The recorded result therefore counts each restart with its cause. Two failures by Cifra stop the switch.
 
 So the way back is a condition of the switch:
 
