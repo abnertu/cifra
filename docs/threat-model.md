@@ -12,6 +12,7 @@ This document states what the finished daemon protects and what it does not. It 
 
 - **Against a program of the same user.** While the keyring is open, each such program can ask for each secret. The Secret Service API has no access control. gnome-keyring, KWallet and oo7 have the same limit.
 - **Against the system.** Root, the kernel, the compositor and a person with access to the running machine can read the secrets.
+- **Outside of the unit.** The sandbox belongs to `cifra.service`. A daemon that a person starts by hand has none.
 - **After the answer.** The daemon does not control the memory of a client, the buffers of the bus or the clipboard.
 - **In hibernation.** The image on the disk holds locked memory too.
 - **On a hostile bus.** The session encryption has no authentication. It hides a secret from a passive capture, and not from a program that controls the bus.
@@ -25,6 +26,8 @@ This document states what the finished daemon protects and what it does not. It 
 - While the keyring is open, the daemon keeps the master key to add a password.
 - A program of the same user can add a password to an open keyring. A copy of that key file then opens each later collection file, also after the slot is gone from the store.
 - A password change keeps the master key. An old copy of the key file, with the old password, opens later collection files too. After a leak of both, change the secrets at their services.
+- The D-Bus library of the daemon copies each message into buffers of its own, and does not overwrite them after use. In a `plain` session, such a buffer holds a secret in clear text. These buffers can reach swap. They stay out of core dumps, as the whole memory of the daemon does.
+- `pam_exec` and the programs of PAM hold the password of the login in memory that Cifra does not control.
 - The key derivation needs 64 to 1024 MiB, which exceed the usual memory lock limit. So its memory can reach swap while it runs, and its last block gives the key of a slot. Encrypt the swap.
 - A password change removes the old key slot from the store and not from the disk. The slot can stay in an older copy of the key file and in free blocks.
 - A crash or a failed write during a password change can leave the old key slot in `keys.copy`. The next unlock of the screen or `cifra verify --repair` removes it.

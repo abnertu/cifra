@@ -1,0 +1,43 @@
+# 0016: Let systemd start the daemon, and PAM send the password
+
+Status: accepted, 2026-12-31
+
+## Context
+
+The first unlock of the screen comes from PAM, and the first call of a client can come before it. Another keyring can own the name, and `cifra recover` can hold the store. A daemon that ends in such a case loses the next request, and a PAM line that fails keeps a person out.
+
+## Decisions
+
+### No result of Cifra changes a result of PAM
+
+- Both lines have the control `optional` and stand after the check of the password.
+- `pam_unix` has the control `requisite` in `passwd`. After a rejected password, `required` lets `pam_exec` ask for a password again, and the helper then sends one that the login does not have.
+- Only the lock screen and `passwd` get a line. In `login`, `sudo`, `su` and `system-auth`, each fault would delay more programs and no keyring would open earlier.
+- On Arch Linux, `passwd` gets a file of its own. A change in `system-auth` would reach each service that includes it.
+
+### A socket and a D-Bus file start the daemon
+
+The socket starts it for the lock screen, and the D-Bus file for a client. Without the D-Bus file, the bus starts another installed keyring at the first call, and that one keeps the name.
+
+The program in `Exec=` of that file only fails. A bus without systemd would otherwise start a daemon outside of the sandbox.
+
+### The listening socket comes as standard input
+
+systemd can pass a socket as a numbered descriptor or as standard input. A numbered one needs `unsafe` code or a further crate.
+
+### The daemon waits, and does not end
+
+A daemon that ends while the name is taken starts again with each client, until systemd stops the unit. So it stays, opens no file of the store, and answers each call at once with an error. `status` names the cause.
+
+### The sandbox has each directive that the daemon can bear
+
+A NixOS machine and an Arch Linux container showed that the daemon can write, link, lock and serve with each directive in `nix/sandbox.nix`. None was dropped.
+
+`cifra.socket` makes the data directory. The service cannot do it, because its sandbox needs the directory first.
+
+## Consequences
+
+- A login on a terminal, by SSH or in a greeter does not open the keyring.
+- `Type=exec` reports a start as good before the daemon owns its name. `cifra status` has the real state.
+- `passwd` on Arch Linux does not follow a later change of `system-auth`.
+- The units and the PAM files are only in the package `fixture`, until the gates of [ADR 0008](0008-gates-for-real-secrets.md) pass.

@@ -7,6 +7,8 @@ These chapters explain the subject of the daemon to a programmer who is new to D
 3. [From a password to a key: Argon2id and why memory matters](03-password-to-key.md)
 4. [Sealing a record: AEAD, nonces and a key hierarchy](04-sealed-records.md)
 5. [Writing a file that survives a crash](05-surviving-a-crash.md)
+6. [PAM, the lock screen and where a password lives](06-pam-and-the-password.md)
+7. [Where secrets leak: memory, swap, core dumps and logs](07-where-secrets-leak.md)
 
 ## Run the exercises
 
