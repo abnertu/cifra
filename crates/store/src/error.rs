@@ -26,8 +26,11 @@ pub enum Error {
     Invalid(&'static str),
     /// The library or the system failed. This says nothing about the password.
     Fault(Fault),
-    /// Another program holds the lock, or changed the store since this one read it.
+    /// Another program holds the lock, or changed the key file since this one read it.
     InUse,
+    /// The directory, the key file or the collection on the disk is another one than the
+    /// collection in memory came from. Nothing was written.
+    Changed,
     /// The directory belongs to another user, or others can enter it.
     Directory,
     /// `init` found a file.
@@ -93,6 +96,9 @@ impl fmt::Display for Error {
             Self::InUse => {
                 formatter.write_str("in use: another program holds the store or changed it")
             }
+            Self::Changed => formatter.write_str(
+                "changed: another program changed the files of the store. Nothing was written",
+            ),
             Self::Directory => formatter.write_str(
                 "the data directory must belong to you and have mode 0700, without a link",
             ),

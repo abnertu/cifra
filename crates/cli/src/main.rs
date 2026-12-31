@@ -11,8 +11,8 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, panic};
 
-use cifra_crypto::{Cost, memory_locked};
-use cifra_store::{Error, FileState, Reason, Report, Store, Unlocked};
+use cifra_crypto::{Cost, Guarded, memory_locked};
+use cifra_store::{Error, FileState, Held, Reason, Report, Store, Unlocked};
 use clap::{Args, Parser, Subcommand};
 use rustix::io::Errno;
 use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior, setrlimit};
@@ -201,7 +201,7 @@ fn run(command: Command) -> Result<(), Failure> {
             let time = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_err(|_| Failure::Other("the clock is before 1970".to_owned()))?;
-            Store::create(&directory, &password, cost, time.as_secs())?;
+            Held::create(&directory, &password, cost, time.as_secs())?;
 
             announce(&format!(
                 "created {}: keys (1 slot, Argon2id {} MiB, {} passes), login.collection",
@@ -215,10 +215,11 @@ fn run(command: Command) -> Result<(), Failure> {
         Command::Verify {
             no_password,
             repair,
-        } => verify(&Store::open(&directory)?, no_password, repair),
+        } => verify(Store::open(&directory)?, no_password, repair),
         Command::ChangePassword(kdf) => {
             let cost = kdf.cost()?;
-            let store = Store::open(&directory)?;
+            // The lock comes first, so that nobody types passwords for a store in use.
+            let store = Store::open(&directory)?.hold()?;
             let passwords = Passwords::open()?;
             let old = passwords.read("Old password")?;
             let new = passwords.read_new("New password")?;
@@ -235,23 +236,39 @@ fn run(command: Command) -> Result<(), Failure> {
     }
 }
 
-fn verify(store: &Store, no_password: bool, repair: bool) -> Result<(), Failure> {
+fn verify(store: Store, no_password: bool, repair: bool) -> Result<(), Failure> {
     if no_password {
         return report(&store.check()?, "whole");
     }
 
-    let password = Passwords::open()?.read("Password")?;
-    let mut unlocked = match store.unlock(&password) {
-        Ok(unlocked) => unlocked,
-        Err(error) => return Err(explain(store, error)?),
-    };
-    if repair && let Some(file) = store.repair(&unlocked)? {
+    if !repair {
+        let unlocked = unlock(&store, &read_password()?)?;
+
+        return verify_all(&store, &unlocked);
+    }
+
+    let store = store.hold()?;
+    let password = read_password()?;
+    let mut unlocked = unlock(&store, &password)?;
+    if let Some(file) = store.repair(&unlocked)? {
         announce(&format!("repaired {}", file.as_str()));
         // The state on the disk counts, and not the one that this process has in memory.
         unlocked = store.unlock(&password)?;
     }
 
-    verify_all(store, &unlocked)
+    verify_all(&store, &unlocked)
+}
+
+fn read_password() -> Result<Guarded, Failure> {
+    Passwords::open()?.read("Password")
+}
+
+/// Open the store, and print the state of each file when no key file is usable.
+fn unlock(store: &Store, password: &Guarded) -> Result<Unlocked, Failure> {
+    match store.unlock(password) {
+        Ok(unlocked) => Ok(unlocked),
+        Err(error) => Err(explain(store, error)?),
+    }
 }
 
 fn verify_all(store: &Store, unlocked: &Unlocked) -> Result<(), Failure> {

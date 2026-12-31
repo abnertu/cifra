@@ -1,10 +1,13 @@
 //! The collection file: the open fields of a collection, and its items with two sealed parts.
 
+use std::sync::Arc;
+
 use cifra_crypto::{MacKey, MasterKey, SealKey, Sealed, SecretBytes, index_hash, random};
 
 use crate::cursor::Cursor;
 use crate::envelope::{self, VERSION};
 use crate::parts::{self, Meta, Secret};
+use crate::vfs::Stamp;
 use crate::{Failure, Reason, limits};
 
 /// The first bytes of a collection file.
@@ -133,6 +136,28 @@ pub fn is_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
+/// Refuse items that make the file too large. A change that got past this could never be
+/// written.
+fn check_size<'a>(
+    header: &Header,
+    items: impl IntoIterator<Item = &'a Arc<StoredItem>>,
+) -> Result<(), Failure> {
+    let fields = header
+        .write(0)?
+        .len()
+        .saturating_add(ITEM_COUNT)
+        .saturating_add(envelope::END);
+    let size = items
+        .into_iter()
+        .map(|item| item.size())
+        .fold(fields, usize::saturating_add);
+    if size > limits::COLLECTION_FILE {
+        return Err(Failure::Limit("the collection is full"));
+    }
+
+    Ok(())
+}
+
 /// The rules for the label of a collection.
 fn check_label(label: &str) -> Result<(), Failure> {
     if label.len() > limits::LABEL {
@@ -238,7 +263,7 @@ fn read_part(fields: &mut Cursor<'_>, largest: usize) -> Result<Sealed, Reason> 
 /// A collection file that passed the checks without a key, but the comparison with its place.
 pub struct CollectionFile<'a> {
     header: Header,
-    items: Vec<StoredItem>,
+    items: Vec<Arc<StoredItem>>,
     body: &'a [u8],
     mac: &'a [u8; 32],
     checksum: &'a [u8; 32],
@@ -260,7 +285,7 @@ impl<'a> CollectionFile<'a> {
         }
 
         // The list grows with the items that are there. The count alone reserves nothing.
-        let mut items: Vec<StoredItem> = Vec::new();
+        let mut items: Vec<Arc<StoredItem>> = Vec::new();
         for _ in 0..count {
             let item = StoredItem::read(&mut fields)?;
             let before = items.last().map_or(0, |item| item.id);
@@ -268,7 +293,7 @@ impl<'a> CollectionFile<'a> {
                 return Err(Reason::Order);
             }
 
-            items.push(item);
+            items.push(item.into());
         }
 
         fields.end()?;
@@ -317,13 +342,20 @@ impl<'a> CollectionFile<'a> {
         let collection = Collection {
             seal: master.collection_seal(self.header.file_id)?,
             mac,
-            header: self.header,
-            items: self.items,
-            source: Some(*self.checksum),
+            state: State {
+                header: self.header,
+                items: self.items,
+            },
+            source: Some(Source {
+                checksum: *self.checksum,
+                stamp: None,
+                keys: None,
+            }),
+            replaced: false,
         };
-        for item in &collection.items {
+        for item in &collection.state.items {
             let meta = collection.open_meta(item)?;
-            if collection.header.index(&meta)? != item.hashes {
+            if collection.state.header.index(&meta)? != item.hashes {
                 return Err(Reason::Index.into());
             }
         }
@@ -372,14 +404,44 @@ pub struct ItemInfo {
     pub modified: u64,
 }
 
+/// One change of a collection.
+#[derive(Clone, Copy)]
+pub enum Change<'a> {
+    /// Add an item.
+    Insert(&'a Meta, &'a Secret),
+    /// Change the parts of an item that are given.
+    Replace(u64, Option<&'a Meta>, Option<&'a Secret>),
+    /// Remove an item.
+    Remove(u64),
+    /// Set the label of the collection.
+    Label(&'a str),
+}
+
+/// The files that the state of a collection came from, as the last read or write saw them.
+pub struct Source {
+    /// The checksum of the collection file.
+    pub checksum: [u8; 32],
+    /// The stamp of the collection file. Without one, a broken file counts as changed.
+    pub stamp: Option<Stamp>,
+    /// The bytes of the key file that opened. A new store has none yet.
+    pub keys: Option<Vec<u8>>,
+}
+
 /// An open collection. Its secrets stay sealed until a call asks for one.
 pub struct Collection {
-    header: Header,
-    items: Vec<StoredItem>,
+    state: State,
     seal: SealKey,
     mac: MacKey,
-    /// The checksum of the file that holds the state before the changes.
-    source: Option<[u8; 32]>,
+    source: Option<Source>,
+    /// Whether a write found files that another program put there.
+    replaced: bool,
+}
+
+/// What a change alters. A copy is cheap, because the copies share the sealed parts.
+#[derive(Clone)]
+pub struct State {
+    header: Header,
+    items: Vec<Arc<StoredItem>>,
 }
 
 impl Collection {
@@ -413,72 +475,108 @@ impl Collection {
         Ok(Self {
             seal: master.collection_seal(file_id)?,
             mac: master.collection_mac(file_id)?,
-            header: Header {
-                store_id: *store_id,
-                file_id,
-                generation: 0,
-                created: time,
-                modified: time,
-                index_salt,
-                next_id: 1,
-                name: name.to_owned(),
-                label: label.to_owned(),
+            state: State {
+                header: Header {
+                    store_id: *store_id,
+                    file_id,
+                    generation: 0,
+                    created: time,
+                    modified: time,
+                    index_salt,
+                    next_id: 1,
+                    name: name.to_owned(),
+                    label: label.to_owned(),
+                },
+                items: Vec::new(),
             },
-            items: Vec::new(),
             source: None,
+            replaced: false,
         })
     }
 
     /// The name, which is that of the file too.
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.header.name
+        &self.state.header.name
     }
 
     /// The label, which the file shows without a password.
     #[must_use]
     pub fn label(&self) -> &str {
-        &self.header.label
+        &self.state.header.label
     }
 
     /// The seconds since 1970 at the creation.
     #[must_use]
     pub fn created(&self) -> u64 {
-        self.header.created
+        self.state.header.created
     }
 
     /// The seconds since 1970 at the last change.
     #[must_use]
     pub fn modified(&self) -> u64 {
-        self.header.modified
+        self.state.header.modified
     }
 
     /// The generation of the file that holds this state or the one before the changes. It is 0
     /// before the first write.
     #[must_use]
     pub fn generation(&self) -> u64 {
-        self.header.generation
+        self.state.header.generation
     }
 
     pub(crate) fn file_id(&self) -> u64 {
-        self.header.file_id
+        self.state.header.file_id
     }
 
-    /// The checksum of the file that the collection came from. `None` before the first write.
-    pub(crate) fn source(&self) -> Option<[u8; 32]> {
-        self.source
+    /// The files that the collection came from. `None` before the first write.
+    pub(crate) fn source(&self) -> Option<&Source> {
+        self.source.as_ref()
+    }
+
+    /// Record the files that the collection came from.
+    pub(crate) fn set_source(&mut self, stamp: Option<Stamp>, keys: &[u8]) {
+        if let Some(source) = &mut self.source {
+            source.stamp = stamp;
+            source.keys = Some(keys.to_vec());
+        }
     }
 
     /// Record that `bytes` of [`Collection::encode`] are the file now.
-    pub(crate) fn set_written(&mut self, bytes: &[u8]) {
-        self.header.generation = self.header.generation.saturating_add(1);
-        self.source = bytes.last_chunk().copied();
+    pub(crate) fn set_written(&mut self, bytes: &[u8], stamp: Option<Stamp>) {
+        self.state.header.generation = self.state.header.generation.saturating_add(1);
+        let keys = self.source.take().and_then(|source| source.keys);
+        self.source = bytes.last_chunk().map(|checksum| Source {
+            checksum: *checksum,
+            stamp,
+            keys,
+        });
+    }
+
+    /// Whether a write found files that another program put there. Each later write then
+    /// refuses, and only a new read of the file ends this.
+    #[must_use]
+    pub fn is_replaced(&self) -> bool {
+        self.replaced
+    }
+
+    pub(crate) fn set_replaced(&mut self) {
+        self.replaced = true;
+    }
+
+    /// The state, to go back to after a failed write.
+    pub(crate) fn state(&self) -> State {
+        self.state.clone()
+    }
+
+    pub(crate) fn go_back(&mut self, state: State) {
+        self.state = state;
     }
 
     /// The items, ascending by ID.
     #[must_use]
     pub fn items(&self) -> impl ExactSizeIterator<Item = ItemInfo> {
-        self.items.iter().map(|item| ItemInfo {
+        self.state.items.iter().map(|item| ItemInfo {
             id: item.id,
             created: item.created,
             modified: item.modified,
@@ -509,9 +607,41 @@ impl Collection {
     ///
     /// `Reason::Sealed`.
     pub fn check_all(&self) -> Result<(), Reason> {
-        self.items
+        self.state
+            .items
             .iter()
             .try_for_each(|item| self.open_secret(item).map(drop))
+    }
+
+    /// Make one change in memory. Returns the ID of its item, or 0 for the label.
+    ///
+    /// # Errors
+    ///
+    /// Those of the method of the change. The collection then stays as it was.
+    pub(crate) fn change(&mut self, change: Change<'_>, time: u64) -> Result<u64, Failure> {
+        match change {
+            Change::Insert(meta, secret) => self.insert(meta, secret, time),
+            Change::Replace(id, meta, secret) => self.replace(id, meta, secret, time).map(|()| id),
+            Change::Remove(id) => self.remove(id, time).map(|()| id),
+            Change::Label(label) => self.rename(label, time).map(|()| 0),
+        }
+    }
+
+    /// Set the label of the collection.
+    ///
+    /// # Errors
+    ///
+    /// `Failure::Invalid` or `Failure::Limit` for a label that the format does not accept, and
+    /// `Failure::Limit` when the file has no place left. The collection then stays as it was.
+    pub fn rename(&mut self, label: &str, time: u64) -> Result<(), Failure> {
+        check_label(label)?;
+        let mut header = self.state.header.clone();
+        label.clone_into(&mut header.label);
+        header.modified = time;
+        check_size(&header, &self.state.items)?;
+        self.state.header = header;
+
+        Ok(())
     }
 
     /// Add an item. Returns its new ID.
@@ -520,8 +650,8 @@ impl Collection {
     ///
     /// `Failure::Limit` when the collection has no place or no ID left. It then stays as it was.
     pub fn insert(&mut self, meta: &Meta, secret: &Secret, time: u64) -> Result<u64, Failure> {
-        let id = self.header.next_id;
-        if self.items.len() >= limits::ITEMS || id >= limits::COUNTER {
+        let id = self.state.header.next_id;
+        if self.state.items.len() >= limits::ITEMS || id >= limits::COUNTER {
             return Err(Failure::Limit("the collection is full"));
         }
 
@@ -529,14 +659,15 @@ impl Collection {
             id,
             created: time,
             modified: time,
-            hashes: self.header.index(meta)?,
+            hashes: self.state.header.index(meta)?,
             meta: self.seal_part(id, Part::Meta, &meta.encode()?)?,
             secret: self.seal_part(id, Part::Secret, &secret.encode()?)?,
         };
-        self.check_size(self.items.iter().chain([&item]))?;
-        self.items.push(item);
-        self.header.next_id = id.saturating_add(1);
-        self.header.modified = time;
+        let item = Arc::new(item);
+        check_size(&self.state.header, self.state.items.iter().chain([&item]))?;
+        self.state.items.push(item);
+        self.state.header.next_id = id.saturating_add(1);
+        self.state.header.modified = time;
 
         Ok(id)
     }
@@ -554,9 +685,9 @@ impl Collection {
         secret: Option<&Secret>,
         time: u64,
     ) -> Result<(), Failure> {
-        let mut item = self.find(id)?.clone();
+        let mut item = StoredItem::clone(self.find(id)?);
         if let Some(meta) = meta {
-            item.hashes = self.header.index(meta)?;
+            item.hashes = self.state.header.index(meta)?;
             item.meta = self.seal_part(id, Part::Meta, &meta.encode()?)?;
         }
 
@@ -564,17 +695,20 @@ impl Collection {
             item.secret = self.seal_part(id, Part::Secret, &secret.encode()?)?;
         }
 
-        self.check_size(
-            self.items
+        item.modified = time;
+        let item = Arc::new(item);
+        check_size(
+            &self.state.header,
+            self.state
+                .items
                 .iter()
                 .map(|old| if old.id == id { &item } else { old }),
         )?;
-        item.modified = time;
-        if let Some(place) = self.items.iter_mut().find(|item| item.id == id) {
+        if let Some(place) = self.state.items.iter_mut().find(|item| item.id == id) {
             *place = item;
         }
 
-        self.header.modified = time;
+        self.state.header.modified = time;
 
         Ok(())
     }
@@ -586,8 +720,8 @@ impl Collection {
     /// `Failure::Invalid` when no item has this ID.
     pub fn remove(&mut self, id: u64, time: u64) -> Result<(), Failure> {
         self.find(id)?;
-        self.items.retain(|item| item.id != id);
-        self.header.modified = time;
+        self.state.items.retain(|item| item.id != id);
+        self.state.header.modified = time;
 
         Ok(())
     }
@@ -599,9 +733,9 @@ impl Collection {
     /// `Failure::Limit` when the last generation is reached.
     pub fn encode(&self) -> Result<Vec<u8>, Failure> {
         let generation = self.next_generation()?;
-        let mut body = self.header.write(generation)?;
-        body.extend(parts::length::<u32>(self.items.len())?.to_le_bytes());
-        for item in &self.items {
+        let mut body = self.state.header.write(generation)?;
+        body.extend(parts::length::<u32>(self.state.items.len())?.to_le_bytes());
+        for item in &self.state.items {
             item.write(&mut body)?;
         }
 
@@ -609,7 +743,7 @@ impl Collection {
 
         // A file that the reader refuses must never replace a good one.
         let file = CollectionFile::parse(&bytes)?;
-        file.check_place(&self.header.name, &self.header.store_id)?;
+        file.check_place(&self.state.header.name, &self.state.header.store_id)?;
         if !self.mac.verify(file.body, file.mac) {
             return Err(Reason::Mac.into());
         }
@@ -617,31 +751,8 @@ impl Collection {
         Ok(bytes)
     }
 
-    /// Refuse items that make the file too large. A change that got past this could never be
-    /// written.
-    fn check_size<'a>(
-        &self,
-        items: impl IntoIterator<Item = &'a StoredItem>,
-    ) -> Result<(), Failure> {
-        let fields = self
-            .header
-            .write(0)?
-            .len()
-            .saturating_add(ITEM_COUNT)
-            .saturating_add(envelope::END);
-        let size = items
-            .into_iter()
-            .map(StoredItem::size)
-            .fold(fields, usize::saturating_add);
-        if size > limits::COLLECTION_FILE {
-            return Err(Failure::Limit("the collection is full"));
-        }
-
-        Ok(())
-    }
-
     fn next_generation(&self) -> Result<u64, Failure> {
-        let next = self.header.generation.saturating_add(1);
+        let next = self.state.header.generation.saturating_add(1);
         if next > limits::COUNTER {
             return Err(Failure::Limit("the last generation is reached"));
         }
@@ -650,8 +761,10 @@ impl Collection {
     }
 
     fn find(&self, id: u64) -> Result<&StoredItem, Failure> {
-        self.items
+        self.state
+            .items
             .iter()
+            .map(|item| &**item)
             .find(|item| item.id == id)
             .ok_or(Failure::Invalid("the collection has no item with this ID"))
     }
@@ -669,7 +782,7 @@ impl Collection {
 
     fn open_part(&self, id: u64, part: Part, sealed: &Sealed) -> Result<SecretBytes, Reason> {
         self.seal
-            .open(sealed, &self.header.associated_data(id, part))
+            .open(sealed, &self.state.header.associated_data(id, part))
             .ok_or(Reason::Sealed)
     }
 
@@ -677,7 +790,7 @@ impl Collection {
     fn seal_part(&self, id: u64, part: Part, plain: &[u8]) -> Result<Sealed, Failure> {
         let sealed = self
             .seal
-            .seal(plain, &self.header.associated_data(id, part));
+            .seal(plain, &self.state.header.associated_data(id, part));
         if self.open_part(id, part, &sealed)?.expose() != plain {
             return Err(Reason::Sealed.into());
         }

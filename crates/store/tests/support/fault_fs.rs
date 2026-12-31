@@ -99,6 +99,14 @@ impl Disk {
 }
 
 impl File {
+    fn stamp(&self, id: usize) -> Stamp {
+        Stamp {
+            inode: id as u64,
+            size: self.bytes.len() as u64,
+            changed: (self.changed, 0),
+        }
+    }
+
     /// The bytes that a power loss can leave.
     fn torn(&self) -> BTreeSet<Vec<u8>> {
         let whole = self.bytes.to_vec();
@@ -139,6 +147,8 @@ struct State {
     links: BTreeSet<String>,
     /// The names whose read ends early.
     cut: BTreeSet<String>,
+    /// The names whose read gives `EIO`.
+    bad: BTreeSet<String>,
     moved: bool,
 }
 
@@ -238,6 +248,16 @@ impl FaultFs {
         self.state().cut.insert(name.to_owned());
     }
 
+    /// A block of the file is bad, until `is_bad` is false again.
+    pub fn bad_block(&self, name: &str, is_bad: bool) {
+        let bad = &mut self.state().bad;
+        if is_bad {
+            bad.insert(name.to_owned());
+        } else {
+            bad.remove(name);
+        }
+    }
+
     /// Another program removes a file.
     pub fn remove(&self, name: &str) {
         let disk = &mut self.state().disk;
@@ -250,6 +270,15 @@ impl FaultFs {
         self.state().links.insert(name.to_owned());
     }
 
+    /// Another program puts each of these files back, and the directory to its path.
+    pub fn come_back(&self, files: &Files) {
+        for (name, bytes) in files {
+            self.put(name, bytes);
+        }
+
+        self.state().moved = false;
+    }
+
     /// Another program gives the path to another directory.
     pub fn move_away(&self) {
         self.state().moved = true;
@@ -259,7 +288,8 @@ impl FaultFs {
 impl Vfs for FaultFs {
     fn read(&self, name: &str, cap: usize) -> Result<Option<Found>, Errno> {
         let mut state = self.state();
-        let error = state.call("read").err();
+        let bad = state.bad.contains(name).then_some(Errno::IO);
+        let error = state.call("read").err().or(bad);
         if state.links.contains(name) {
             return Ok(Some(Found::Other));
         }
@@ -284,11 +314,7 @@ impl Vfs for FaultFs {
         };
 
         Ok(Some(Found::File {
-            stamp: Stamp {
-                inode: *file as u64,
-                size: content.bytes.len() as u64,
-                changed: (content.changed, 0),
-            },
+            stamp: content.stamp(*file),
             bytes: content.bytes[..end.min(cap)].to_vec(),
             error,
         }))
@@ -347,8 +373,15 @@ impl Vfs for FaultFs {
             .collect())
     }
 
-    fn lock(&self) -> Result<Box<dyn Send>, Errno> {
-        Ok(Box::new(()))
+    fn lock(&self) -> Result<(), Errno> {
+        Ok(())
+    }
+
+    fn same_place(&self) -> Result<bool, Errno> {
+        let mut state = self.state();
+        state.call("same place")?;
+
+        Ok(!state.moved)
     }
 }
 
@@ -382,5 +415,12 @@ impl NewFile for Handle {
         file.synced = !file.dropped;
 
         result
+    }
+
+    fn stamp(&self) -> Result<Stamp, Errno> {
+        let mut state = self.directory.state();
+        state.call("stamp")?;
+
+        Ok(state.disk.files[self.file].stamp(self.file))
     }
 }

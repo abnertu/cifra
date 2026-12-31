@@ -108,7 +108,6 @@ created .../cifra: keys (1 slot, Argon2id 256 MiB, 3 passes), login.collection
 700 .../cifra
 600 .../cifra/keys
 600 .../cifra/keys.copy
-600 .../cifra/lock
 600 .../cifra/login.collection
 ```
 

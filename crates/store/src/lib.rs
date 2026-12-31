@@ -19,9 +19,9 @@ mod refusal;
 mod store;
 pub mod vfs;
 
-pub use collection_file::{Collection, CollectionFile, ItemInfo};
+pub use collection_file::{Change, Collection, CollectionFile, ItemInfo};
 pub use error::Error;
 pub use key_file::KeyFile;
 pub use parts::{Meta, Secret};
 pub use refusal::{Failure, Reason};
-pub use store::{FileState, KeyFileName, Report, Store, Unlocked};
+pub use store::{Applied, FileState, Held, KeyFileName, Report, Store, Unlocked};

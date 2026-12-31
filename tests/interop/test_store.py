@@ -405,7 +405,7 @@ class InitTest(CommandTest):
                     f"{passes} passes), login.collection\n",
                 )
                 modes = {name: stat.S_IMODE(mode) for name, (mode, _) in self.snapshot().items()}
-                files = ("keys", "keys.copy", "lock", "login.collection")
+                files = ("keys", "keys.copy", "login.collection")
                 self.assertEqual(modes, {".": 0o700, **dict.fromkeys(files, 0o600)})
 
                 store = read_store(self.store, PASSWORD)
@@ -470,7 +470,7 @@ class ChangePasswordTest(CommandTest):
         self.assertEqual(output, "changed the password: keys (generation 2, 1 slot)\n")
 
         after = self.snapshot()
-        self.assertEqual(after.keys(), {".", "keys", "keys.copy", "lock", "login.collection"})
+        self.assertEqual(after.keys(), {".", "keys", "keys.copy", "login.collection"})
         self.assertEqual(after["login.collection"], before["login.collection"])
         self.assertEqual(after["keys.copy"], after["keys"])
         self.assertTrue(read_store(self.store, b"changed").collections == items)
@@ -596,9 +596,10 @@ class FailedWriteTest(CommandTest):
 
     def test_a_lock_of_another_process(self) -> None:
         before = self.key_files()
-        with (self.store / "lock").open("rb") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            self.assertIn("in use", self.change_password(status=1))
+        lock = os.open(self.store, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, lock)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        self.assertIn("in use", self.change_password(status=1))
 
         self.assertEqual(self.key_files(), before)
 

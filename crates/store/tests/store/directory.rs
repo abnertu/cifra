@@ -1,11 +1,13 @@
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::{env, fs, process};
+use std::time::Duration;
+use std::{env, fs, process, thread};
 
 use cifra_crypto::{Cost, SecretBytes};
+use cifra_store::vfs::{Found, RealFs, Vfs};
 use cifra_store::{
-    Collection, Error, FileState, KeyFile, KeyFileName, Meta, Reason, Secret, Store,
+    Collection, Error, FileState, Held, KeyFile, KeyFileName, Meta, Reason, Secret, Store,
 };
 
 use crate::vectors::{password, read};
@@ -25,9 +27,9 @@ impl Temporary {
         Self(path)
     }
 
-    fn store(&self) -> (PathBuf, Store) {
+    fn store(&self) -> (PathBuf, Held) {
         let path = self.0.join("cifra");
-        let store = Store::create(&path, &password("one"), Cost::FLOOR, TIME).unwrap();
+        let store = Held::create(&path, &password("one"), Cost::FLOOR, TIME).unwrap();
 
         (path, store)
     }
@@ -142,7 +144,7 @@ fn two_writers_do_not_lose_an_item() {
 
     store.write_collection(&mut first).unwrap();
     let late = store.write_collection(&mut second);
-    assert!(matches!(late, Err(Error::InUse)), "{late:?}");
+    assert!(matches!(late, Err(Error::Changed)), "{late:?}");
     // The first writer goes on from its own write.
     first.insert(&meta, &secret, TIME).unwrap();
     store.write_collection(&mut first).unwrap();
@@ -176,7 +178,7 @@ fn a_write_keeps_a_file_that_it_did_not_read() {
     let written = fs::read(&file).unwrap();
     for collection in [&mut login, &mut create("login")] {
         let write = store.write_collection(collection);
-        assert!(matches!(write, Err(Error::InUse)), "{write:?}");
+        assert!(matches!(write, Err(Error::Changed)), "{write:?}");
         assert_eq!(fs::read(&file).unwrap(), written);
     }
 
@@ -184,16 +186,7 @@ fn a_write_keeps_a_file_that_it_did_not_read() {
     newer[8] = 2;
     fs::write(&file, &newer).unwrap();
     let write = store.write_collection(&mut late);
-    assert!(
-        matches!(
-            &write,
-            Err(Error::Refused {
-                reason: Reason::Version,
-                ..
-            })
-        ),
-        "{write:?}"
-    );
+    assert!(matches!(write, Err(Error::Changed)), "{write:?}");
     assert_eq!(fs::read(&file).unwrap(), newer);
 
     // The file ID gives the keys, so no second file can have it.
@@ -220,4 +213,32 @@ fn no_name_leaves_the_directory() {
     let link = directory.0.join("link");
     symlink(&path, &link).unwrap();
     assert!(matches!(Store::open(&link), Err(Error::Directory)));
+}
+
+#[test]
+fn a_stamp_sees_each_write_of_a_program() {
+    let directory = Temporary::new();
+    let (path, _store) = directory.store();
+    let files = RealFs::open(&path).unwrap();
+    // The clock of a file system can stand for some milliseconds.
+    let tick = || thread::sleep(Duration::from_millis(20));
+    let mut file = files.create("new").unwrap();
+    file.write(b"synthetic").unwrap();
+    tick();
+    files.rename("new", "current").unwrap();
+    let stamp = |files: &RealFs| match files.read("current", 100).unwrap() {
+        Some(Found::File { stamp, .. }) => stamp,
+        _ => panic!("no file"),
+    };
+    let written = file.stamp().unwrap();
+    assert!(written == stamp(&files));
+
+    // A program can put the time of the last write back, and not the one of the last change.
+    tick();
+    let path = path.join("current");
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    fs::write(&path, b"Synthetic").unwrap();
+    let other = fs::File::options().write(true).open(&path).unwrap();
+    other.set_modified(modified).unwrap();
+    assert!(written != stamp(&files));
 }

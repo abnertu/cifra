@@ -6,7 +6,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::OwnedFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, CWD, Dir, FileType, FlockOperation, Mode, OFlags, Stat};
 use rustix::io::{Errno, retry_on_intr};
@@ -14,7 +14,6 @@ use rustix::{fs, io, process};
 
 use crate::error::Error;
 
-const LOCK: &str = "lock";
 /// Each file belongs to the user alone.
 const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);
 
@@ -92,12 +91,19 @@ pub trait Vfs: Send {
     /// The error of the system.
     fn list(&self) -> Result<Vec<Vec<u8>>, Errno>;
 
-    /// Take the lock of the writers without waiting. It ends with the value.
+    /// Lock the directory for one writer, without waiting. The lock ends with the value.
     ///
     /// # Errors
     ///
     /// `Errno::WOULDBLOCK` while another program holds it, and each error of the system.
-    fn lock(&self) -> Result<Box<dyn Send>, Errno>;
+    fn lock(&self) -> Result<(), Errno>;
+
+    /// Whether the path still names this directory. A tool can put another one there.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system.
+    fn same_place(&self) -> Result<bool, Errno>;
 }
 
 /// A file that [`Vfs::create`] made.
@@ -116,11 +122,19 @@ pub trait NewFile {
     /// The error of the system. A later success then says nothing, because the system can have
     /// dropped the bytes.
     fn sync(&mut self) -> Result<(), Errno>;
+
+    /// The stamp of the file now. A rename changes it.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system.
+    fn stamp(&self) -> Result<Stamp, Errno>;
 }
 
 /// The directory on the disk.
 pub struct RealFs {
     directory: OwnedFd,
+    path: PathBuf,
 }
 
 impl RealFs {
@@ -144,7 +158,10 @@ impl RealFs {
             return Err(Error::Directory);
         }
 
-        Ok(Self { directory })
+        Ok(Self {
+            directory,
+            path: path.to_owned(),
+        })
     }
 }
 
@@ -172,9 +189,11 @@ impl Vfs for RealFs {
         Ok(Some(Found::File {
             stamp: stamp(&status),
             bytes,
+            // Only a buffer without memory gives an error without a code. As `EIO`, it would be a
+            // fault of the disk, and a reader would go on with an old copy.
             error: read
                 .err()
-                .map(|error| Errno::from_io_error(&error).unwrap_or(Errno::IO)),
+                .map(|error| Errno::from_io_error(&error).unwrap_or(Errno::NOMEM)),
         }))
     }
 
@@ -215,12 +234,21 @@ impl Vfs for RealFs {
         Ok(names)
     }
 
-    fn lock(&self) -> Result<Box<dyn Send>, Errno> {
-        let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let lock = fs::openat(&self.directory, LOCK, flags, PRIVATE)?;
-        fs::flock(&lock, FlockOperation::NonBlockingLockExclusive)?;
+    fn lock(&self) -> Result<(), Errno> {
+        // A tool can replace a lock file and give a second writer the lock. The directory needs
+        // no such file, and no right to write.
+        fs::flock(&self.directory, FlockOperation::NonBlockingLockExclusive)
+    }
 
-        Ok(Box::new(lock))
+    fn same_place(&self) -> Result<bool, Errno> {
+        let there = match fs::lstat(&self.path) {
+            Ok(there) => there,
+            Err(Errno::NOENT) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let here = fs::fstat(&self.directory)?;
+
+        Ok((there.st_dev, there.st_ino) == (here.st_dev, here.st_ino))
     }
 }
 
@@ -234,6 +262,10 @@ impl NewFile for RealFile {
 
     fn sync(&mut self) -> Result<(), Errno> {
         fs::fsync(&self.0)
+    }
+
+    fn stamp(&self) -> Result<Stamp, Errno> {
+        fs::fstat(&self.0).map(|status| stamp(&status))
     }
 }
 

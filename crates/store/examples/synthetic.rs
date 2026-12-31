@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok::<_, Fault>(line.len())
     })?;
     let data = env::var_os("XDG_DATA_HOME").ok_or("XDG_DATA_HOME is not set")?;
-    let store = Store::open(&PathBuf::from(data).join("cifra"))?;
+    let store = Store::open(&PathBuf::from(data).join("cifra"))?.hold()?;
     let login = store.collection("login", &store.unlock(&password)?)?;
     let mut items = Items { login, time: TIME };
 
