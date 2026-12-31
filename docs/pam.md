@@ -39,7 +39,9 @@ NixOS writes the stack of `passwd` itself. `pam_unix` is `sufficient` there, whi
 
 - `cifra.socket` listens at `$XDG_RUNTIME_DIR/cifra/control`. Before that, it makes the directory of the store.
 - `cifra.service` starts with the first connection to that socket, or with the first call of `org.freedesktop.secrets`. The keyring is locked then. While the name or the store is not free, [the daemon waits](control-socket.md#a-daemon-that-waits).
-- When `cifra status` shows `waiting: name-taken`, stop and mask the unit of the other program. The daemon then takes the name.
+- When `cifra status` shows `waiting: name-taken`, another program owns the name:
+  1. Stop the unit of that program. The daemon then takes the name.
+  2. Mask that unit, so that it does not start again.
 - The service runs in a sandbox. It writes only to the directory of the store, `$XDG_DATA_HOME/cifra`, and it opens only Unix sockets. It cannot read `$XDG_DATA_HOME/keyrings`, where gnome-keyring keeps its files.
 - The sandbox needs the directory of the store at each start. After you move that directory away, run `systemctl --user restart cifra.socket`, which makes a new one.
 - After a crash, systemd starts the service again, and the keyring is locked. After 5 starts within 10 seconds, systemd stops that. To start it again:

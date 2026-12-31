@@ -56,14 +56,9 @@ def check_open(vm: Vm) -> None:
     check(vm.report()["login.collection"].startswith("open"), vm.report())
 
 
-def files_of(vm: Vm, directory: str) -> str:
-    """The names in a directory, or nothing without it."""
-    return vm.machine.execute(f"ls -A {directory} 2> /dev/null")[1].strip()
-
-
-def files(vm: Vm) -> str:
+def files(vm: Vm, store: str = STORE) -> str:
     """The identity, the size and the times of each file of the store."""
-    return vm.succeed(f"cd {STORE} && stat -c '%n %i %s %y %z' $(ls -A)")
+    return vm.succeed(f"cd {store} && stat -c '%n %i %s %y %z' $(ls -A)")
 
 
 def guard(vm: Vm) -> None:
@@ -108,11 +103,11 @@ def activation(vm: Vm) -> None:
 
 def moved_store(vm: Vm) -> None:
     """a store that a person moves away takes no change, and a restart makes a new one"""
-    vm.alice("mv", STORE, f"{DATA}/old-store")
-    output = vm.alice(
-        "secret-tool", "store", "--label=synthetic", "number", "9", text="x", status=1
-    )
-    check(output != "" and not files_of(vm, STORE), output)
+    old = f"{DATA}/old-store"
+    vm.alice("mv", STORE, old)
+    before = files(vm, old)
+    vm.alice("secret-tool", "store", "--label=synthetic", "number", "9", text="x", status=1)
+    check(files(vm, old) == before, "a file of the moved store changed")
     control(vm, "restart", "cifra.socket")
     check_open(vm)
     check("1 slot" in vm.report()["keys"], vm.report())
@@ -120,7 +115,7 @@ def moved_store(vm: Vm) -> None:
 
     control(vm, "stop", "cifra.service", "cifra.socket")
     vm.alice("rm", "-r", STORE)
-    vm.alice("mv", f"{DATA}/old-store", STORE)
+    vm.alice("mv", old, STORE)
     control(vm, "start", "cifra.socket")
     check_open(vm)
     check(vm.alice("secret-tool", "lookup", "number", "1") == "secret-1")

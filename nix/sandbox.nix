@@ -12,8 +12,8 @@
   # systemd leaves /home and /run/user writable here, and `ProtectHome` closes them.
   "ProtectSystem=strict"
   "ProtectHome=read-only"
-  # Only the store. The rest of the data directory holds units and D-Bus files, which the session
-  # starts outside of this sandbox. `cifra.socket` makes the directory first.
+  # Only the store. The rest of `$XDG_DATA_HOME` holds units and D-Bus files, which the session
+  # starts outside of this sandbox. `cifra.socket` makes the directory of the store first.
   "ReadWritePaths=%D/cifra"
   "InaccessiblePaths=-%D/keyrings"
   # `ProtectSystem` leaves these two writable.
