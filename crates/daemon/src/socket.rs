@@ -176,6 +176,7 @@ impl Daemon {
         let (code, mut text) = match Request::decode(&head) {
             Err(_) => (Code::Malformed, String::new()),
             Ok(request) => match request.kind() {
+                Kind::Hello => (Code::Done, String::new()),
                 Kind::Status => self.report().await,
                 Kind::Lock => match self.control.lock_all().await {
                     Ok(()) => (Code::Done, String::new()),

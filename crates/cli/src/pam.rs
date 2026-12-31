@@ -20,7 +20,7 @@ use rustix::io::{Errno, read};
 use rustix::process::getuid;
 use rustix::stdio::stdin;
 
-use crate::control::{Reply, not_running, request};
+use crate::control::{Reply, is_answering, not_running, request};
 use crate::{Failure, announce};
 
 /// The time for the whole program, from its start to its end.
@@ -148,6 +148,12 @@ fn send(kind: Kind) -> Result<(), Failure> {
     let password = read_all()?;
     let directory = cifra_control::socket_directory()
         .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}/cifra", getuid().as_raw())));
+    // While the daemon is down, the password would else wait in the queue of the socket. systemd
+    // starts it again within 10 seconds, so the limit of the program also covers a crash.
+    while !is_answering(&directory)? {
+        thread::sleep(PAUSE);
+    }
+
     loop {
         match request(&directory, kind, &[&password]) {
             // The limit of the program ends this.

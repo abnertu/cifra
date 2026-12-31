@@ -33,7 +33,12 @@ A daemon that ends while the name is taken would start again with each client. S
 
 By default, systemd starts a unit at most 5 times within 10 seconds, and after 100 milliseconds each time. A fault that lasts one second would then stop `cifra.service` and `cifra.socket`, and the keyring would be gone until the next login. Restarts by a person or by an update count too.
 
-So both units have no limit, and a new start after a crash waits for 2 seconds.
+So both units have no limit. A daemon that fails at each start would then write to the journal without an end, and each unlock of the screen would wait for it. Two rules limit that:
+
+- The wait before a new start grows from 2 seconds to 10 seconds.
+- The helper of PAM asks for 20 seconds whether the daemon answers, and sends the password only after an answer. So it covers the longest wait of systemd. A keyring that stays locked is worse than one slow unlock.
+
+[The units](../pam.md#a-service-that-fails-at-each-start) has the command that stops the starts.
 
 ### The sandbox keeps each directive of the list
 

@@ -51,7 +51,7 @@ pkgs.runCommand "cifra-fixture"
       # On Arch Linux, only dbus.socket sets the address of the bus.
       Requires=cifra.socket dbus.socket
       After=cifra.socket dbus.socket
-      # As for the socket. `RestartSec` slows a daemon that ends at each start.
+      # As for the socket. A daemon that ends at each start gets a slower pace instead.
       StartLimitIntervalSec=0
 
       [Service]
@@ -63,7 +63,10 @@ pkgs.runCommand "cifra-fixture"
       StandardError=journal
       Environment=XDG_DATA_HOME=%D
       Restart=on-failure
+      # 2, 3 and 6 seconds, and then 10 seconds each time. The helper of PAM waits for 20 seconds.
       RestartSec=2
+      RestartSteps=3
+      RestartMaxDelaySec=10
       # The guard refused the bus, and a new start would get the same answer.
       RestartPreventExitStatus=4
       TimeoutStopSec=30

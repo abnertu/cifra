@@ -167,6 +167,19 @@ fn ask(kind: Kind, passwords: &[&Guarded]) -> Result<Option<String>, Failure> {
     }
 }
 
+/// Whether a daemon answers. systemd holds the socket while the daemon is down, so a connection
+/// alone proves nothing. Without a socket, this fails.
+pub fn is_answering(directory: &Path) -> Result<bool, Failure> {
+    let mut socket = dial(directory)?.ok_or_else(not_running)?;
+    let hello =
+        Request::new(Kind::Hello, 0).map_err(|malformed| Failure::Other(malformed.to_string()))?;
+
+    Ok(socket
+        .write_all(&hello.encode())
+        .and_then(|()| socket.read_exact(&mut [0; HEAD]))
+        .is_ok())
+}
+
 /// Send one request to the socket in `directory`. `None` without a daemon.
 pub fn request(
     directory: &Path,

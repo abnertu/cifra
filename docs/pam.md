@@ -44,7 +44,17 @@ NixOS writes the stack of `passwd` itself. `pam_unix` is `sufficient` there, whi
   2. Mask that unit, so that it does not start again.
 - The service runs in a sandbox. It writes only to the directory of the store, `$XDG_DATA_HOME/cifra`, and it opens only Unix sockets. It cannot read `$XDG_DATA_HOME/keyrings`, where gnome-keyring keeps its files.
 - The sandbox needs the directory of the store at each start. After you move that directory away, run `systemctl --user restart cifra.socket`, which makes a new one.
-- 2 seconds after a crash, systemd starts the service again, and the keyring is locked. It does so without a limit. `journalctl --user --unit=cifra.service` shows why the service ended.
+- 2 seconds after a crash, systemd starts the service again, and the keyring is locked. `journalctl --user --unit=cifra.service` shows why the service ended.
+
+### A service that fails at each start
+
+An example is a store whose directory is away.
+
+- systemd waits longer before each new start: 2, 3 and 6 seconds, and then 10 seconds. It never stops trying, so the daemon comes back within 10 seconds after the repair.
+- Each crash since the last start by a person counts, also one of last week. `systemctl --user restart cifra.service` starts the service at once, and with the short waits again.
+- The helper waits for a start for up to 20 seconds, so an unlock of the screen just after a crash still opens the keyring.
+- While each start fails, each unlock of the screen and each `passwd` takes 20 seconds longer. Each start writes a few lines to the journal.
+- To stop the starts, run `systemctl --user stop cifra.socket cifra.service`. The lock screen then has no delay, and the keyring stays away until the next login. `systemctl --user start cifra.socket` brings it back earlier.
 
 ## Limits
 

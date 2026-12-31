@@ -56,6 +56,7 @@ A password goes from guarded memory to the socket, and from the socket to guarde
 | 4 | `unlock-login` | The password of the login | `cifra unlock --pam` |
 | 5 | `add-password` | The new password of the login | `cifra add-password --pam` |
 | 6 | `repair-password` | The length of the old password in 4 bytes, the old password and that of the login | `cifra repair-password` |
+| 7 | `hello` | None | [The helper](#the-helper-for-pam), before each password |
 
 - The daemon computes a password hash beside its other work. One request with a password runs at a time.
   - An `unlock-login` waits for its turn. A lock that arrives meanwhile stops it, with the answer 5 and without a hash.
@@ -72,6 +73,7 @@ A password goes from guarded memory to the socket, and from the socket to guarde
 - A new password writes over no `keys` that is refused, because that file can hold the slot of a newer password. The answer names the fault of `keys` ([A refused key file](#a-refused-key-file)).
 - **`lock`** drops the keys and answers 0, also when the keyring was locked. A file that the lock could not save shows in `status`.
 - **`status`** answers while a password hash runs.
+- **`hello`** answers 0 at once. It needs neither the keyring nor the disk.
 
 ## The helper for PAM
 
@@ -84,7 +86,8 @@ A password goes from guarded memory to the socket, and from the socket to guarde
 3. It compares `PAM_USER` with the name of the real user in `/etc/passwd`. The first line with the name decides. For another account, such as in `su`, it sends nothing and ends with 0.
 4. It reads the password up to the end of its input. It never asks for one.
 5. It connects to `$XDG_RUNTIME_DIR/cifra/control`, or to `/run/user/<user ID>/cifra/control` without that variable. The socket must belong to the same user.
-6. It sends the request, and asks again while the daemon is busy.
+6. It sends `hello` until a daemon answers, also across a restart of the daemon. systemd holds the socket while the daemon is down, so a connection alone proves nothing. No password then waits in the queue of the socket.
+7. It sends the request, and asks again while the daemon is busy.
 
 - `unlock --pam` prints nothing.
 - `add-password --pam` prints one line when the keyring did not take the password. The line says what to do.

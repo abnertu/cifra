@@ -1,5 +1,7 @@
 """Listen at the path of a control socket, and count the bytes that arrive.
 
+It answers `hello`, because the helper sends no password before that.
+
 The arguments are the path, the user ID that the socket belongs to, and the file
 for the counts. The file gets one line for each connection. It exists when the
 socket listens.
@@ -9,6 +11,8 @@ import os
 import socket
 import sys
 from pathlib import Path
+
+HELLO, DONE = b"CFCT\x01\x07" + bytes(4), b"CFCT\x01" + bytes(5)
 
 
 def main() -> None:
@@ -31,6 +35,8 @@ def main() -> None:
                     try:
                         while part := connection.recv(4096):
                             count += len(part)
+                            if part == HELLO:
+                                connection.sendall(DONE)
                     except TimeoutError:
                         pass
 

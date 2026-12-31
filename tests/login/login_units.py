@@ -147,29 +147,27 @@ def many_starts(vm: Vm) -> None:
 
     check_open(vm)
 
-    # A daemon that ends at each start, until its cause is gone. A client waits meanwhile.
-    override = f"{RUNTIME}/systemd/user/cifra.service.d"
-    program = "test -e %t/repaired && exec cifrad --listen-on-stdin"
-    vm.alice("mkdir", "-p", override)
-    vm.alice(
-        "sh",
-        "-c",
-        f"cat > {override}/fault.conf",
-        text=f"[Service]\nExecStart=\nExecStart=/bin/sh -c '{program}'\nEnvironment=PATH={vm.path}\n",
-    )
-    control(vm, "daemon-reload")
+    # The sandbox needs the directory of the store, so each start fails while it is away.
+    old = f"{DATA}/old-store"
+    vm.alice("mv", STORE, old)
     vm.alice("systemctl", "--user", "restart", "cifra.service", status=None)
-    vm.alice("sh", "-c", "cifra status > /dev/null 2>&1 &")
-    count = vm.as_alice(
-        "systemctl", "--user", "show", "--value", "--property=NRestarts", "cifra.service"
-    )
-    vm.machine.wait_until_succeeds(f"test $({count}) -ge 7", timeout=60)
-    vm.alice("touch", f"{RUNTIME}/repaired")
+    show = ("systemctl", "--user", "show", "--value", "cifra.service")
+    delay = vm.as_alice(*show, "--property=RestartUSecNext")
+    vm.machine.wait_until_succeeds(f'test "$({delay})" = 10s', timeout=60)
+    # After 2, 3 and 6 seconds. A pace of 2 seconds has twice as many starts in this time.
+    starts = int(vm.alice(*show, "--property=NRestarts"))
+    check(starts <= 4, starts)
+
+    result = vm.pam("lock", vm.password)
+    check(result.status == 0 and result.seconds < 25, result)
+    # The helper waits for the next start.
+    vm.alice("mv", old, STORE)
+    vm.succeed("! pgrep -x cifrad")
     check_open(vm)
 
-    vm.alice("rm", "-r", override, f"{RUNTIME}/repaired")
-    control(vm, "daemon-reload")
+    # A start by a person begins with the short delay again.
     control(vm, "restart", "cifra.service")
+    check(control(vm, "show", "--value", "--property=NRestarts", "cifra.service") == "0")
     check_open(vm)
 
 

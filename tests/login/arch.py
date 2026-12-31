@@ -223,6 +223,11 @@ def main() -> None:
         with vm.subtest(f"dbus: {dbus.__doc__}"):
             dbus(vm)
 
+        with vm.subtest(f"many_starts: {login_units.many_starts.__doc__}"):
+            # Nobody knows the password of the last keyring.
+            login_faults.fresh(vm)
+            login_units.many_starts(vm)
+
         login_faults.run(vm)
         with vm.subtest(f"soak: {soak.__doc__}"):
             soak(vm)

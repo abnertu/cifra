@@ -694,7 +694,7 @@ class ControlTest(DurableTest):
         for request in (
             b"XFCT\x01\x01\0\0\0\0",
             b"CFCT\x02\x01\0\0\0\0",
-            b"CFCT\x01\x07\0\0\0\0",
+            b"CFCT\x01\x08\0\0\0\0",
             b"CFCT\x01\x06\x05\0\0\0",
             b"CFCT\x01\x01\x01\0\0\0",
             b"CFCT\x01\x02\0\0\0\0",

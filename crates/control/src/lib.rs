@@ -58,16 +58,19 @@ pub enum Kind {
     /// Open the keyring with an old password, and add that of the login. The payload has the
     /// length of the old one, the old one and the new one.
     RepairPassword = 6,
+    /// Answer at once. This needs neither the keyring nor the disk.
+    Hello = 7,
 }
 
 impl Kind {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Status,
         Self::Unlock,
         Self::Lock,
         Self::UnlockLogin,
         Self::AddPassword,
         Self::RepairPassword,
+        Self::Hello,
     ];
 }
 
@@ -92,7 +95,7 @@ impl Request {
                 (1..=LONGEST_PASSWORD).contains(&length)
             }
             Kind::RepairPassword => TWO_PASSWORDS.contains(&length),
-            Kind::Status | Kind::Lock => length == 0,
+            Kind::Status | Kind::Lock | Kind::Hello => length == 0,
         };
 
         if is_allowed {

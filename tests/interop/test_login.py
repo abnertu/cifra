@@ -12,6 +12,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import threading
 import time
 import unittest
 from contextlib import suppress
@@ -29,6 +30,8 @@ HEAD = 10
 # The kinds of a request.
 UNLOCK = b"\x02"
 UNLOCK_LOGIN = b"\x04"
+# The request `hello`, which has no payload.
+HELLO = b"CFCT\x01\x07" + bytes(4)
 # The codes of an answer.
 BUSY = 4
 SUPERSEDED = 5
@@ -533,12 +536,28 @@ class FailedPasswordChangeTest(LoginTest):
         self.log_in(PASSWORD)
         self.daemon.send_signal(signal.SIGSTOP)
         self.change_password(NEW, "in time")
+        self.log_in(NEW, status=1)
         self.daemon.send_signal(signal.SIGCONT)
-        # The daemon can still take the password of the client that left.
+        # The helper sent no password to a daemon that did not answer.
+        self.assertEqual(self.report()["last password change"], "none")
         self.log_in(NEW)
         self.log_in(NEW)
         self.assertEqual(self.slots(), 1)
         self.assertEqual(self.report()["attention"], "0")
+
+    def test_a_daemon_that_answers_late(self) -> None:
+        self.log_in(PASSWORD)
+        for command, password in (("add-password", NEW), ("unlock", NEW)):
+            self.daemon.send_signal(signal.SIGSTOP)
+            process = start_helper(command)
+            self.addCleanup(process.kill)
+            continues = threading.Timer(12, self.daemon.send_signal, [signal.SIGCONT])
+            continues.start()
+            output, _ = process.communicate(password, timeout=60)
+            continues.join()
+            self.assertEqual((process.returncode, output), (0, b""), command)
+
+        self.assertEqual(self.slots(), 1)
 
     def test_no_daemon(self) -> None:
         self.kill()
@@ -688,12 +707,12 @@ class BusyTest(DaemonTest):
         self.listener.listen(8)
         self.listener.settimeout(10)
 
-    def answer(self, code: int) -> bytes:
+    def answer(self, code: int, length: int = HEAD + len(NEW)) -> bytes:
         """Give one client an answer, and return its request."""
         connection, _ = self.listener.accept()
         with connection:
             connection.settimeout(10)
-            request = receive(connection, HEAD + len(NEW))
+            request = receive(connection, length)
             connection.sendall(b"CFCT\x01" + bytes([code]) + b"\0\0\0\0")
 
         return request
@@ -707,6 +726,11 @@ class BusyTest(DaemonTest):
                 process.stdin.write(NEW)
                 process.stdin.close()
                 request = b"CFCT\x01" + kind + len(NEW).to_bytes(4, "little") + NEW
+                # The first daemon ends without an answer. The password goes only to one that answers.
+                connection, _ = self.listener.accept()
+                self.assertEqual(connection.recv(1000), HELLO)
+                connection.close()
+                self.assertEqual(self.answer(0, HEAD), HELLO)
                 for code in (4, 4, 0):
                     self.assertEqual(self.answer(code), request)
 
@@ -723,6 +747,7 @@ class BusyTest(DaemonTest):
         self.addCleanup(process.stdout.close)
         process.stdin.write(NEW)
         process.stdin.close()
+        self.assertEqual(self.answer(0, HEAD), HELLO)
         self.listener.settimeout(0.5)
         start = time.monotonic()
         while process.poll() is None:
