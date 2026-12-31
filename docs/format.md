@@ -245,6 +245,8 @@ A reader does the other checks in any order, with two exceptions:
 
 A file with several other faults gets the reason of any one of them.
 
+A refused collection file closes only that collection. A reader can go on with each other one.
+
 A reader compares each count and size with the bytes that are left before it uses them. It reserves no memory for a count alone.
 
 ## Limits

@@ -1,6 +1,6 @@
 # Threat model
 
-This document states what the finished daemon protects and what it does not. The current build stores nothing.
+This document states what the finished daemon protects and what it does not. The daemon stores nothing on the disk yet. Only the command `operculum` writes such a store.
 
 ## Protected
 
