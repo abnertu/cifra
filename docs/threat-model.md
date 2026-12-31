@@ -23,3 +23,9 @@ This document states what the finished daemon protects and what it does not. The
 - A person who can write the directory can put an older file back.
 - A password that `passwd` rejected can open a copy of the key file. Its key slot stays until the next unlock of the lock screen.
 - A password change keeps the master key. An old copy of the key file, with the old password, opens later collection files too. After a leak of both, change the secrets at their services.
+- The key derivation needs 64 to 1024 MiB, which exceed the usual memory lock limit. So its memory can reach swap while it runs, and its last block gives the key of a slot. Encrypt the swap.
+- A password change removes the old key slot from the store and not from the disk. The slot can stay in an older copy of the key file and in free blocks.
+- A crash or a failed write during a password change can leave the old key slot in `keys.copy`. `operculum verify --repair` removes it.
+- Two items with an equal attribute have an equal hash in the file.
+- Nothing authenticates the view of a locked collection. The unlock finds a changed file.
+- An attacker can make a key slot that opens under two chosen passwords. The program gives one answer for such a slot and for a wrong password. The time differs by one short computation. Only a program on the same machine can measure that, and it can ask the open daemon for each secret anyway.

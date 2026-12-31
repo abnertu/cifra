@@ -16,6 +16,7 @@ Operculum is a Secret Service provider in Rust. It is not ready for real secrets
 
 - Keep `unsafe` in the crate `crypto`. Each other crate forbids it.
 - Use a primitive of a library. Never write a cipher, a mode or a key derivation. A fault there shows in no test.
+- Declare a libsodium function only in `crates/crypto/src/sys.rs`, with its C prototype beside it. No compiler compares the two, so a reviewer must.
 - Send each change of the keyring to the owner task. zbus runs calls as tasks, so two direct writes can interleave.
 - Return a D-Bus error from a request. Never let a request panic.
 - Request the bus name before you open a store file. Another provider can hold the name.
@@ -118,6 +119,7 @@ Operculum is a Secret Service provider in Rust. It is not ready for real secrets
      2. Keep commands, paths and code unchanged.
      3. Use the natural word order of the target language.
 - Read [docs/threat-model.md](docs/threat-model.md) before you change what the daemon stores, sends or logs.
+- Read [docs/format.md](docs/format.md) before you change a byte that the store writes. A changed layout gets a new version.
 - Read the record in [docs/adr/](docs/adr/) before you change a decision that it holds. Write a new record for a new decision.
 - Read [docs/development.md](docs/development.md) before you add a tool or a check.
 - Keep the README honest: the code has no independent audit.
