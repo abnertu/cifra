@@ -107,6 +107,9 @@
         };
         default = cifra;
 
+        # The programs without the guard, with their units. Never install it outside of a test machine.
+        fixture = import ./nix/fixture.nix { inherit pkgs cifra; };
+
         # The example program that fills a store for the interop tests. It is no part of the package.
         synthetic = cifra.overrideAttrs {
           pname = "cifra-synthetic";
@@ -120,7 +123,7 @@
       checks = forAllSystems (
         pkgs:
         let
-          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) cifra synthetic;
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) cifra fixture synthetic;
           sourceCheck =
             name: hint: script:
             pkgs.runCommand "cifra-${name}"
@@ -162,7 +165,8 @@
                 touch "$out"
               '';
         in
-        {
+        import ./nix/login.nix { inherit pkgs cifra fixture; }
+        // {
           # The build runs the unit tests.
           package = cifra;
 
@@ -316,7 +320,7 @@
             cargo fmt --all --check
             ruff format --no-cache --check .
             python scripts/blank-lines.py docs/learn/examples scripts/lab.py scripts/reference.py scripts/soak.py tests
-            nixfmt --check flake.nix
+            nixfmt --check flake.nix nix/*.nix
             rumdl fmt --no-cache --check .
             yamlfmt -lint .github .yamlfmt .yamllint.yml
             taplo fmt --check

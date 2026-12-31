@@ -14,7 +14,7 @@ fmt:
     python3 scripts/blank-lines.py --fix docs/learn/examples scripts/lab.py scripts/reference.py scripts/soak.py tests
     ruff check --fix --exit-zero .
     ruff format .
-    nixfmt flake.nix
+    nixfmt flake.nix nix/*.nix
     rumdl fmt .
     yamlfmt .github .yamlfmt .yamllint.yml
     taplo fmt

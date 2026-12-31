@@ -44,6 +44,14 @@ Keep these rules when you change the driver:
 
 The Rust toolchain comes from the locked nixpkgs. The repository has no `rust-toolchain.toml`, because a second pin could differ from the first.
 
+## Checks in virtual machines
+
+The checks with a name that starts with `login` boot a NixOS machine with the package `fixture`. They need `/dev/kvm`. `nix/login.nix` has the machines, and `tests/login/` has the subtests.
+
+- Never install or start `fixture` on a computer that you use. Its daemon has no guard ([ADR 0008](adr/0008-gates-for-real-secrets.md)).
+- A machine takes 1 GB of memory. Use `nix build --max-jobs 2` for these checks when little memory is free.
+- `nix build --print-build-logs .#checks.x86_64-linux.login-root` runs one check, and the log names each subtest.
+
 ## CI
 
 The workflow `Validate` runs the flake checks for `x86_64-linux`. No runner checks `aarch64-linux`.

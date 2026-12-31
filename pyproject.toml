@@ -12,6 +12,6 @@ ignore = ["E501"]
 
 [tool.pyright]
 include = ["docs/learn/examples", "scripts/lab.py", "scripts/reference.py", "scripts/soak.py", "tests"]
-extraPaths = ["tests/interop"]
+extraPaths = ["tests/interop", "tests/login"]
 pythonVersion = "3.13"
 typeCheckingMode = "standard"
