@@ -209,7 +209,7 @@ impl KeyFile {
         cost: Cost,
     ) -> Result<Self, Failure> {
         if self.slots.len() >= limits::SLOTS {
-            return Err(Failure::Invalid("a key file has at most 8 slots"));
+            return Err(Failure::Limit("a key file has at most 8 slots"));
         }
 
         let mut slots = self.slots.clone();
@@ -269,7 +269,7 @@ impl KeyFile {
 
         let generation = self.generation.saturating_add(1);
         if generation > limits::COUNTER {
-            return Err(Failure::Invalid("the last generation is reached"));
+            return Err(Failure::Limit("the last generation is reached"));
         }
 
         Self::build(self.store_id, generation, slots, master)

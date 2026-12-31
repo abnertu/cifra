@@ -131,7 +131,7 @@ fn each_change_keeps_the_other_slots() {
     }
 
     let ninth = file.with_slot_added(&master, &password("password 8"), Cost::FLOOR);
-    assert!(matches!(ninth, Err(Failure::Invalid(_))));
+    assert!(matches!(ninth, Err(Failure::Limit(_))));
 
     // The last slot opens too, and gives the same master key.
     let (found, index) = read_with(file.bytes(), &password("password 7")).unwrap();

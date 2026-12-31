@@ -20,7 +20,9 @@ pub enum Error {
     NoKeyFile,
     /// The system cannot read `keys` now, so no change may replace it.
     KeysUnreadable,
-    /// The change would break this rule.
+    /// The change would pass this limit.
+    Limit(&'static str),
+    /// The change would break this other rule.
     Invalid(&'static str),
     /// The library or the system failed. This says nothing about the password.
     Fault(Fault),
@@ -52,6 +54,7 @@ impl Error {
                 file: file.to_owned(),
                 reason,
             },
+            Failure::Limit(rule) => Self::Limit(rule),
             Failure::Invalid(rule) => Self::Invalid(rule),
             Failure::Fault(fault) => Self::Fault(fault),
         }
@@ -85,7 +88,7 @@ impl fmt::Display for Error {
                  keys.copy can be older. To use keys.copy, move keys away and run \
                  `cifra verify --repair`",
             ),
-            Self::Invalid(rule) => formatter.write_str(rule),
+            Self::Limit(rule) | Self::Invalid(rule) => formatter.write_str(rule),
             Self::Fault(fault) => fault.fmt(formatter),
             Self::InUse => {
                 formatter.write_str("in use: another program holds the store or changed it")

@@ -17,6 +17,7 @@ pub mod limits;
 mod parts;
 mod refusal;
 mod store;
+pub mod vfs;
 
 pub use collection_file::{Collection, CollectionFile, ItemInfo};
 pub use error::Error;

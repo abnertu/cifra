@@ -133,6 +133,17 @@ pub fn is_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
+/// The rules for the label of a collection.
+fn check_label(label: &str) -> Result<(), Failure> {
+    if label.len() > limits::LABEL {
+        Err(Failure::Limit("a label has at most 1024 bytes"))
+    } else if label.contains('\0') {
+        Err(Failure::Invalid("a text has no byte 0"))
+    } else {
+        Ok(())
+    }
+}
+
 fn read_text(fields: &mut Cursor<'_>, size: usize) -> Result<String, Reason> {
     let bytes = fields.take(size)?;
 
@@ -376,8 +387,8 @@ impl Collection {
     ///
     /// # Errors
     ///
-    /// `Failure::Invalid` for a name or a label that the format does not accept, and
-    /// `Failure::Fault`.
+    /// `Failure::Invalid` or `Failure::Limit` for a name or a label that the format does not
+    /// accept, and `Failure::Fault`.
     pub fn create(
         name: &str,
         label: &str,
@@ -391,11 +402,7 @@ impl Collection {
             ));
         }
 
-        if label.len() > limits::LABEL || label.contains('\0') {
-            return Err(Failure::Invalid(
-                "a label has at most 1024 bytes and no byte 0",
-            ));
-        }
+        check_label(label)?;
 
         let mut file_id = [0; 8];
         random(&mut file_id);
@@ -511,11 +518,11 @@ impl Collection {
     ///
     /// # Errors
     ///
-    /// `Failure::Invalid` when the collection has no place or no ID left. It then stays as it was.
+    /// `Failure::Limit` when the collection has no place or no ID left. It then stays as it was.
     pub fn insert(&mut self, meta: &Meta, secret: &Secret, time: u64) -> Result<u64, Failure> {
         let id = self.header.next_id;
         if self.items.len() >= limits::ITEMS || id >= limits::COUNTER {
-            return Err(Failure::Invalid("the collection is full"));
+            return Err(Failure::Limit("the collection is full"));
         }
 
         let item = StoredItem {
@@ -538,8 +545,8 @@ impl Collection {
     ///
     /// # Errors
     ///
-    /// `Failure::Invalid` when no item has this ID or the file has no place left. The collection
-    /// then stays as it was.
+    /// `Failure::Invalid` when no item has this ID, and `Failure::Limit` when the file has no
+    /// place left. The collection then stays as it was.
     pub fn replace(
         &mut self,
         id: u64,
@@ -589,7 +596,7 @@ impl Collection {
     ///
     /// # Errors
     ///
-    /// `Failure::Invalid` when the last generation is reached.
+    /// `Failure::Limit` when the last generation is reached.
     pub fn encode(&self) -> Result<Vec<u8>, Failure> {
         let generation = self.next_generation()?;
         let mut body = self.header.write(generation)?;
@@ -627,7 +634,7 @@ impl Collection {
             .map(StoredItem::size)
             .fold(fields, usize::saturating_add);
         if size > limits::COLLECTION_FILE {
-            return Err(Failure::Invalid("a collection file has at most 64 MiB"));
+            return Err(Failure::Limit("the collection is full"));
         }
 
         Ok(())
@@ -636,7 +643,7 @@ impl Collection {
     fn next_generation(&self) -> Result<u64, Failure> {
         let next = self.header.generation.saturating_add(1);
         if next > limits::COUNTER {
-            return Err(Failure::Invalid("the last generation is reached"));
+            return Err(Failure::Limit("the last generation is reached"));
         }
 
         Ok(next)

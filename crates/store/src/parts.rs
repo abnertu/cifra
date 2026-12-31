@@ -26,8 +26,8 @@ impl Meta {
     ///
     /// # Errors
     ///
-    /// `Failure::Invalid` for a text or a count over its limit, a text with the byte 0, or a
-    /// name that comes two times.
+    /// `Failure::Limit` for a text or a count over its limit. `Failure::Invalid` for a text with
+    /// the byte 0, or a name that comes two times.
     pub fn new<'a>(
         label: &str,
         attributes: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -41,7 +41,7 @@ impl Meta {
             label: label.to_owned().into(),
             attributes,
         };
-        meta.check().map_err(Failure::Invalid)?;
+        meta.check()?;
 
         Ok(meta)
     }
@@ -61,26 +61,28 @@ impl Meta {
     }
 
     /// The rules for the content. The reader and the writer share them.
-    fn check(&self) -> Result<(), &'static str> {
+    fn check(&self) -> Result<(), Failure> {
         let texts = self
             .attributes
             .iter()
             .flat_map(|(name, value)| [name, value]);
         if self.label.len() > limits::LABEL {
-            Err("a label has at most 1024 bytes")
+            Err(Failure::Limit("a label has at most 1024 bytes"))
         } else if self.attributes.len() > limits::ATTRIBUTES {
-            Err("an item has at most 64 attributes")
+            Err(Failure::Limit("an item has at most 64 attributes"))
         } else if self.attributes.iter().any(|(name, value)| {
             name.len() > limits::ATTRIBUTE_NAME || value.len() > limits::ATTRIBUTE_VALUE
         }) {
-            Err("an attribute has a name of at most 256 bytes and a value of at most 4096 bytes")
+            Err(Failure::Limit(
+                "an attribute has a name of at most 256 bytes and a value of at most 4096 bytes",
+            ))
         } else if texts.chain([&self.label]).any(|text| text.contains('\0')) {
-            Err("a text has no byte 0")
+            Err(Failure::Invalid("a text has no byte 0"))
         } else if !self
             .attributes
             .is_sorted_by(|(one, _), (other, _)| one.as_str() < other.as_str())
         {
-            Err("each attribute name comes one time")
+            Err(Failure::Invalid("each attribute name comes one time"))
         } else {
             Ok(())
         }
@@ -142,13 +144,14 @@ impl Secret {
     ///
     /// # Errors
     ///
-    /// `Failure::Invalid` for one over its limit, or a content type with the byte 0.
+    /// `Failure::Limit` for one over its limit, and `Failure::Invalid` for a content type with
+    /// the byte 0.
     pub fn new(content_type: &str, value: SecretBytes) -> Result<Self, Failure> {
         let secret = Self {
             content_type: content_type.to_owned().into(),
             value,
         };
-        secret.check().map_err(Failure::Invalid)?;
+        secret.check()?;
 
         Ok(secret)
     }
@@ -166,13 +169,13 @@ impl Secret {
     }
 
     /// The rules for the content. The reader and the writer share them.
-    fn check(&self) -> Result<(), &'static str> {
+    fn check(&self) -> Result<(), Failure> {
         if self.content_type.len() > limits::CONTENT_TYPE {
-            Err("a content type has at most 255 bytes")
+            Err(Failure::Limit("a content type has at most 255 bytes"))
         } else if self.value.expose().len() > limits::SECRET {
-            Err("a secret has at most 1048576 bytes")
+            Err(Failure::Limit("a secret has at most 1048576 bytes"))
         } else if self.content_type.contains('\0') {
-            Err("a text has no byte 0")
+            Err(Failure::Invalid("a text has no byte 0"))
         } else {
             Ok(())
         }
@@ -243,7 +246,7 @@ pub fn encode_pair(name: &str, value: &str) -> Result<Zeroizing<Vec<u8>>, Failur
 
 /// A length as the integer of its field.
 pub fn length<T: TryFrom<usize>>(length: usize) -> Result<T, Failure> {
-    T::try_from(length).map_err(|_| Failure::Invalid("a field is too long"))
+    T::try_from(length).map_err(|_| Failure::Limit("a field is too long"))
 }
 
 /// A text after its length of two bytes.

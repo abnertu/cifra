@@ -1,25 +1,21 @@
 //! The directory of a store: which file to read, and how to replace one in one step.
 
 use std::fs::{DirBuilder, File};
-use std::io::{self, Read, Write};
-use std::os::fd::OwnedFd;
+use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
 use cifra_crypto::{Cost, Guarded, MasterKey};
-use rustix::fs::{AtFlags, CWD, Dir, FileType, FlockOperation, Mode, OFlags};
 use rustix::io::Errno;
-use rustix::{fs, process};
 
 use crate::error::Error;
+use crate::vfs::{Found, RealFs, Vfs};
 use crate::{
     Collection, CollectionFile, KeyFile, Reason, collection_file, envelope, key_file, limits,
 };
 
 const LOCK: &str = "lock";
 const SUFFIX: &str = ".collection";
-/// Each file belongs to the user alone.
-const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);
 
 /// One of the two key files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,7 +181,7 @@ impl Unlocked {
 
 /// The directory of a store.
 pub struct Store {
-    directory: OwnedFd,
+    files: Box<dyn Vfs>,
 }
 
 impl Store {
@@ -221,21 +217,15 @@ impl Store {
     ///
     /// `Error::Directory` for a link, another owner, or a mode with a bit for others.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let directory =
-            fs::openat(CWD, path, flags, Mode::empty()).map_err(|error| match error {
-                Errno::LOOP | Errno::NOTDIR => Error::Directory,
-                error => Error::at("open the data directory")(error),
-            })?;
-        let status = fs::fstat(&directory).map_err(Error::at("read the data directory"))?;
-        let others = Mode::RWXG | Mode::RWXO;
-        if status.st_uid != process::getuid().as_raw()
-            || Mode::from_raw_mode(status.st_mode).intersects(others)
-        {
-            return Err(Error::Directory);
-        }
+        Ok(Self::on(RealFs::open(path)?))
+    }
 
-        Ok(Self { directory })
+    /// Use another directory than one on the disk, such as the model of the tests.
+    #[must_use]
+    pub fn on(files: impl Vfs + 'static) -> Self {
+        Self {
+            files: Box::new(files),
+        }
     }
 
     /// Run the checks without a key on each file: first both key files, then the collections in
@@ -509,19 +499,10 @@ impl Store {
         Ok(reports)
     }
 
-    /// The names in the directory, but `.` and `..`.
     fn names(&self) -> Result<Vec<Vec<u8>>, Error> {
-        let step = "list the data directory";
-        let mut names = Vec::new();
-        for entry in Dir::read_from(&self.directory).map_err(Error::at(step))? {
-            let entry = entry.map_err(Error::at(step))?;
-            let name = entry.file_name().to_bytes();
-            if name != b"." && name != b".." {
-                names.push(name.to_vec());
-            }
-        }
-
-        Ok(names)
+        self.files
+            .list()
+            .map_err(Error::at("list the data directory"))
     }
 
     fn require_empty(&self) -> Result<(), Error> {
@@ -576,69 +557,37 @@ impl Store {
         magic: [u8; 8],
         cap: usize,
     ) -> Result<Option<Result<Vec<u8>, Reason>>, Error> {
-        match self.read_form(name, magic, cap) {
-            Err(Error::Io { error, .. }) if is_unreadable(&error) => {
-                Ok(Some(Err(Reason::Unreadable)))
-            }
-            result => result,
-        }
-    }
-
-    fn read_form(
-        &self,
-        name: &str,
-        magic: [u8; 8],
-        cap: usize,
-    ) -> Result<Option<Result<Vec<u8>, Reason>>, Error> {
-        // Without `NONBLOCK`, a FIFO stops the reader here until someone writes to it.
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        let file = match fs::openat(&self.directory, name, flags, Mode::empty()) {
-            Ok(file) => file,
-            Err(Errno::NOENT) => return Ok(None),
-            // A link and a socket.
-            Err(Errno::LOOP | Errno::NXIO) => return Ok(Some(Err(Reason::Length))),
+        // The parser refuses a file with one byte more than the cap.
+        let (bytes, error) = match self.files.read(name, cap.saturating_add(1)) {
+            Ok(None) => return Ok(None),
+            Ok(Some(Found::Other)) => return Ok(Some(Err(Reason::Length))),
+            Ok(Some(Found::File { bytes, error, .. })) => (bytes, error),
+            Err(error) if is_unreadable(error) => return Ok(Some(Err(Reason::Unreadable))),
             Err(error) => return Err(Error::at("open a file of the store")(error)),
         };
-        let step = "read a file of the store";
-        let status = fs::fstat(&file).map_err(Error::at(step))?;
-        if FileType::from_raw_mode(status.st_mode) != FileType::RegularFile {
-            return Ok(Some(Err(Reason::Length)));
-        }
-
-        let file = File::from(file);
-        let mut bytes = Vec::new();
-        let read_to = |bytes: &mut Vec<u8>, end: usize| {
-            let left = end.saturating_sub(bytes.len());
-
-            (&file)
-                .take(u64::try_from(left).unwrap_or(u64::MAX))
-                .read_to_end(bytes)
-        };
-        read_to(&mut bytes, envelope::HEAD).map_err(Error::at(step))?;
-        if let Err(reason) = envelope::check_head(&bytes, magic) {
+        // A later version comes before an error behind its head.
+        if (error.is_none() || bytes.len() >= envelope::HEAD)
+            && let Err(reason) = envelope::check_head(&bytes, magic)
+        {
             return Ok(Some(Err(reason)));
         }
 
-        // The parser refuses a file with one byte more than the cap.
-        read_to(&mut bytes, cap.saturating_add(1)).map_err(Error::at(step))?;
-
-        Ok(Some(Ok(bytes)))
+        match error {
+            None => Ok(Some(Ok(bytes))),
+            Some(error) if is_unreadable(error) => Ok(Some(Err(Reason::Unreadable))),
+            Some(error) => Err(Error::at("read a file of the store")(error)),
+        }
     }
 
     /// Take the lock of the writers. It ends with the value.
-    fn lock(&self) -> Result<OwnedFd, Error> {
-        let step = "lock the store";
-        let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let lock = fs::openat(&self.directory, LOCK, flags, PRIVATE).map_err(Error::at(step))?;
-        fs::flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(|error| {
+    fn lock(&self) -> Result<Box<dyn Send>, Error> {
+        self.files.lock().map_err(|error| {
             if error == Errno::WOULDBLOCK {
                 Error::InUse
             } else {
-                Error::at(step)(error)
+                Error::at("lock the store")(error)
             }
-        })?;
-
-        Ok(lock)
+        })
     }
 
     /// Write both key files, `keys` first. The caller holds the lock.
@@ -662,18 +611,19 @@ impl Store {
     fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), Error> {
         let new = format!(".{name}.new");
         // The rest of a crash. The lock makes it ours.
-        match fs::unlinkat(&self.directory, &new, AtFlags::empty()) {
+        match self.files.unlink(&new) {
             Ok(()) | Err(Errno::NOENT) => {}
             Err(error) => return Err(Error::at("remove the rest of an old write")(error)),
         }
 
         let renamed = self.write_new(&new, bytes).and_then(|()| {
-            fs::renameat(&self.directory, &new, &self.directory, name)
+            self.files
+                .rename(&new, name)
                 .map_err(Error::at("rename the new file"))
         });
         if let Err(error) = renamed {
             // The first error is the one to report. The next write removes a rest.
-            let _ = fs::unlinkat(&self.directory, &new, AtFlags::empty());
+            let _ = self.files.unlink(&new);
 
             return Err(error);
         }
@@ -683,20 +633,30 @@ impl Store {
 
     /// Sync the directory, so that a power loss keeps each rename.
     fn sync(&self) -> Result<(), Error> {
-        fs::fsync(&self.directory).map_err(|error| Error::NotDurable(error.into()))
+        self.files
+            .sync_directory()
+            .map_err(|error| Error::NotDurable(error.into()))
     }
 
-    fn write_new(&self, name: &str, bytes: &[u8]) -> Result<(), Error> {
-        let flags =
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let file = fs::openat(&self.directory, name, flags, PRIVATE)
+    fn write_new(&self, name: &str, mut bytes: &[u8]) -> Result<(), Error> {
+        let mut file = self
+            .files
+            .create(name)
             .map_err(Error::at("make the new file"))?;
-        let mut file = File::from(file);
-        file.write_all(bytes)
-            .map_err(Error::at("write the new file"))?;
+        while !bytes.is_empty() {
+            // A full disk can take a part of the bytes and report no error.
+            let count = file.write(bytes).map_err(Error::at("write the new file"))?;
+            bytes = match bytes.get(count..) {
+                Some(rest) if count > 0 => rest,
+                _ => {
+                    return Err(Error::at("write the new file")(io::Error::from(
+                        io::ErrorKind::WriteZero,
+                    )));
+                }
+            };
+        }
 
-        file.sync_all()
-            .map_err(Error::at::<io::Error>("sync the new file"))
+        file.sync().map_err(Error::at("sync the new file"))
     }
 }
 
@@ -733,12 +693,10 @@ fn make_directory(path: &Path) -> Result<(), Error> {
 
 /// Whether the error is one of the file. Another one, such as a lack of descriptors, passes. A
 /// good `keys` must not lose its place to an old copy for that.
-fn is_unreadable(error: &io::Error) -> bool {
-    let code = error.raw_os_error().map(Errno::from_raw_os_error);
-
+fn is_unreadable(error: Errno) -> bool {
     matches!(
-        code,
-        Some(Errno::ACCESS | Errno::IO | Errno::UCLEAN | Errno::BADMSG)
+        error,
+        Errno::ACCESS | Errno::IO | Errno::UCLEAN | Errno::BADMSG
     )
 }
 

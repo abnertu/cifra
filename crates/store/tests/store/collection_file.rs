@@ -257,7 +257,7 @@ fn at_each_limit_of_the_meta() {
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()));
 
-        assert!(matches!(Meta::new(&label, pairs), Err(Failure::Invalid(_))));
+        assert!(matches!(Meta::new(&label, pairs), Err(Failure::Limit(_))));
         let plain = plain_meta(&label, &attributes);
         assert_eq!(decode_meta(&plain).err(), Some(Reason::Sealed));
     }
@@ -284,9 +284,9 @@ fn at_each_limit_of_the_secret() {
 
     // The field of the length of a content type cannot hold 256.
     let long_type = secret(&"t".repeat(256), b"");
-    assert!(matches!(long_type, Err(Failure::Invalid(_))));
+    assert!(matches!(long_type, Err(Failure::Limit(_))));
     let value = vec![7; 1_048_577];
-    assert!(matches!(secret("", &value), Err(Failure::Invalid(_))));
+    assert!(matches!(secret("", &value), Err(Failure::Limit(_))));
     assert_eq!(
         decode_secret(&plain_secret(&value)).err(),
         Some(Reason::Sealed)
@@ -411,7 +411,7 @@ fn a_full_collection_keeps_a_state_that_it_can_write() {
         if let Ok(id) = inserted {
             assert_eq!(login.encode().unwrap().len(), 67_108_864);
             let replaced = login.replace(id, None, Some(&large), TIME);
-            assert!(matches!(replaced, Err(Failure::Invalid(_))));
+            assert!(matches!(replaced, Err(Failure::Limit(_))));
             assert_eq!(login.secret(id).unwrap().value().expose().len(), 1_032_896);
         }
 

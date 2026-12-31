@@ -89,7 +89,9 @@ impl fmt::Display for Reason {
 pub enum Failure {
     /// The file breaks a rule of the format.
     Refused(Reason),
-    /// The change would break this rule of the format.
+    /// The change would pass this limit of the format.
+    Limit(&'static str),
+    /// The change would break this other rule of the format.
     Invalid(&'static str),
     /// The library or the system failed. This says nothing about the file or the password.
     Fault(Fault),
@@ -111,7 +113,9 @@ impl fmt::Display for Failure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refused(reason) => write!(formatter, "refused ({reason})"),
-            Self::Invalid(rule) => write!(formatter, "the store does not accept it: {rule}"),
+            Self::Limit(rule) | Self::Invalid(rule) => {
+                write!(formatter, "the store does not accept it: {rule}")
+            }
             Self::Fault(fault) => fault.fmt(formatter),
         }
     }
