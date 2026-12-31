@@ -10,8 +10,10 @@ pub const VERSION: [u8; 2] = 1_u16.to_le_bytes();
 /// The length of the magic and the version.
 pub const HEAD: usize = 10;
 const HASH: usize = 32;
+/// The length of the MAC and the checksum.
+pub const END: usize = 64;
 /// The length of the head, the MAC and the checksum.
-const SMALLEST: usize = 74;
+const SMALLEST: usize = HEAD + END;
 
 /// The parts of a file that passed the checks of this module.
 pub struct Envelope<'a> {
@@ -19,6 +21,8 @@ pub struct Envelope<'a> {
     pub body: &'a [u8],
     /// The stored MAC. Nothing compared it yet.
     pub mac: &'a [u8; HASH],
+    /// The stored checksum, which is right.
+    pub checksum: &'a [u8; HASH],
     /// The fields between the version and the MAC.
     pub fields: Cursor<'a>,
 }
@@ -55,7 +59,12 @@ pub fn split(bytes: &[u8], magic: [u8; 8], largest: usize) -> Result<Envelope<'_
     let mut fields = Cursor::new(body, Reason::Length);
     fields.take(HEAD)?;
 
-    Ok(Envelope { body, mac, fields })
+    Ok(Envelope {
+        body,
+        mac,
+        checksum: sum,
+        fields,
+    })
 }
 
 /// Add the MAC and the checksum to the body of a file.

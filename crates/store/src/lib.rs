@@ -9,14 +9,18 @@
 mod collection_file;
 mod cursor;
 mod envelope;
+mod error;
 #[doc(hidden)]
 pub mod fuzzing;
 mod key_file;
 pub mod limits;
 mod parts;
 mod refusal;
+mod store;
 
 pub use collection_file::{Collection, CollectionFile, ItemInfo};
+pub use error::Error;
 pub use key_file::KeyFile;
 pub use parts::{Meta, Secret};
 pub use refusal::{Failure, Reason};
+pub use store::{FileState, KeyFileName, Report, Store, Unlocked};

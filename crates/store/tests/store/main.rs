@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod collection_file;
 #[cfg(test)]
+mod directory;
+#[cfg(test)]
 mod key_file;
 #[cfg(test)]
 mod vectors;

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 operculum-crypto.workspace = true
+rustix = { workspace = true, features = ["fs"] }
 zeroize.workspace = true
 
 [lints]

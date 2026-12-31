@@ -468,6 +468,7 @@ name = "operculum-store"
 version = "0.0.0"
 dependencies = [
  "operculum-crypto",
+ "rustix",
  "zeroize",
 ]
 

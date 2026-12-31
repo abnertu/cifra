@@ -12,6 +12,11 @@ pub const MAGIC: [u8; 8] = *b"\x89OPC\r\n\x1a\n";
 const STORE_ID: usize = 16;
 const TAG: usize = 16;
 const BLOCK: usize = 64;
+/// The field with the number of the items.
+const ITEM_COUNT: usize = 4;
+/// An item without its hashes and sealed bytes: the ID, two times, the count of the hashes, and
+/// a nonce and a length for each part.
+const ITEM: usize = 82;
 
 /// The two sealed parts of an item. The number is in the associated data.
 #[derive(Clone, Copy)]
@@ -121,7 +126,7 @@ impl Header {
 }
 
 /// Whether `name` can be the name of a collection.
-fn is_name(name: &str) -> bool {
+pub fn is_name(name: &str) -> bool {
     (1..=limits::COLLECTION_NAME).contains(&name.len())
         && name
             .bytes()
@@ -172,6 +177,16 @@ impl StoredItem {
         })
     }
 
+    /// The number of bytes that `write` adds.
+    fn size(&self) -> usize {
+        self.hashes
+            .as_flattened()
+            .len()
+            .saturating_add(self.meta.bytes.len())
+            .saturating_add(self.secret.bytes.len())
+            .saturating_add(ITEM)
+    }
+
     fn write(&self, body: &mut Vec<u8>) -> Result<(), Failure> {
         for number in [self.id, self.created, self.modified] {
             body.extend(number.to_le_bytes());
@@ -215,6 +230,7 @@ pub struct CollectionFile<'a> {
     items: Vec<StoredItem>,
     body: &'a [u8],
     mac: &'a [u8; 32],
+    checksum: &'a [u8; 32],
 }
 
 impl<'a> CollectionFile<'a> {
@@ -251,6 +267,7 @@ impl<'a> CollectionFile<'a> {
             items,
             body: file.body,
             mac: file.mac,
+            checksum: file.checksum,
         })
     }
 
@@ -291,6 +308,7 @@ impl<'a> CollectionFile<'a> {
             mac,
             header: self.header,
             items: self.items,
+            source: Some(*self.checksum),
         };
         for item in &collection.items {
             let meta = collection.open_meta(item)?;
@@ -308,10 +326,21 @@ impl<'a> CollectionFile<'a> {
         self.header.file_id
     }
 
+    /// The ID of the store that the file belongs to.
+    #[must_use]
+    pub fn store_id(&self) -> &[u8; STORE_ID] {
+        &self.header.store_id
+    }
+
     /// The count of the writes, from 1.
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.header.generation
+    }
+
+    /// The checksum, which tells two states of a file apart.
+    pub(crate) fn checksum(&self) -> [u8; 32] {
+        *self.checksum
     }
 
     /// The number of items.
@@ -338,6 +367,8 @@ pub struct Collection {
     items: Vec<StoredItem>,
     seal: SealKey,
     mac: MacKey,
+    /// The checksum of the file that holds the state before the changes.
+    source: Option<[u8; 32]>,
 }
 
 impl Collection {
@@ -387,6 +418,7 @@ impl Collection {
                 label: label.to_owned(),
             },
             items: Vec::new(),
+            source: None,
         })
     }
 
@@ -419,6 +451,21 @@ impl Collection {
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.header.generation
+    }
+
+    pub(crate) fn file_id(&self) -> u64 {
+        self.header.file_id
+    }
+
+    /// The checksum of the file that the collection came from. `None` before the first write.
+    pub(crate) fn source(&self) -> Option<[u8; 32]> {
+        self.source
+    }
+
+    /// Record that `bytes` of [`Collection::encode`] are the file now.
+    pub(crate) fn set_written(&mut self, bytes: &[u8]) {
+        self.header.generation = self.header.generation.saturating_add(1);
+        self.source = bytes.last_chunk().copied();
     }
 
     /// The items, ascending by ID.
@@ -464,7 +511,7 @@ impl Collection {
     ///
     /// # Errors
     ///
-    /// `Failure::Invalid` when the collection has no place or no ID left.
+    /// `Failure::Invalid` when the collection has no place or no ID left. It then stays as it was.
     pub fn insert(&mut self, meta: &Meta, secret: &Secret, time: u64) -> Result<u64, Failure> {
         let id = self.header.next_id;
         if self.items.len() >= limits::ITEMS || id >= limits::COUNTER {
@@ -479,6 +526,7 @@ impl Collection {
             meta: self.seal_part(id, Part::Meta, &meta.encode()?)?,
             secret: self.seal_part(id, Part::Secret, &secret.encode()?)?,
         };
+        self.check_size(self.items.iter().chain([&item]))?;
         self.items.push(item);
         self.header.next_id = id.saturating_add(1);
         self.header.modified = time;
@@ -490,7 +538,8 @@ impl Collection {
     ///
     /// # Errors
     ///
-    /// `Failure::Invalid` when no item has this ID.
+    /// `Failure::Invalid` when no item has this ID or the file has no place left. The collection
+    /// then stays as it was.
     pub fn replace(
         &mut self,
         id: u64,
@@ -508,6 +557,11 @@ impl Collection {
             item.secret = self.seal_part(id, Part::Secret, &secret.encode()?)?;
         }
 
+        self.check_size(
+            self.items
+                .iter()
+                .map(|old| if old.id == id { &item } else { old }),
+        )?;
         item.modified = time;
         if let Some(place) = self.items.iter_mut().find(|item| item.id == id) {
             *place = item;
@@ -535,7 +589,7 @@ impl Collection {
     ///
     /// # Errors
     ///
-    /// `Failure::Invalid` when the file is too large or the last generation is reached.
+    /// `Failure::Invalid` when the last generation is reached.
     pub fn encode(&self) -> Result<Vec<u8>, Failure> {
         let generation = self.next_generation()?;
         let mut body = self.header.write(generation)?;
@@ -545,9 +599,6 @@ impl Collection {
         }
 
         let bytes = envelope::finish(body, &self.mac);
-        if bytes.len() > limits::COLLECTION_FILE {
-            return Err(Failure::Invalid("a collection file has at most 64 MiB"));
-        }
 
         // A file that the reader refuses must never replace a good one.
         let file = CollectionFile::parse(&bytes)?;
@@ -557,6 +608,29 @@ impl Collection {
         }
 
         Ok(bytes)
+    }
+
+    /// Refuse items that make the file too large. A change that got past this could never be
+    /// written.
+    fn check_size<'a>(
+        &self,
+        items: impl IntoIterator<Item = &'a StoredItem>,
+    ) -> Result<(), Failure> {
+        let fields = self
+            .header
+            .write(0)?
+            .len()
+            .saturating_add(ITEM_COUNT)
+            .saturating_add(envelope::END);
+        let size = items
+            .into_iter()
+            .map(StoredItem::size)
+            .fold(fields, usize::saturating_add);
+        if size > limits::COLLECTION_FILE {
+            return Err(Failure::Invalid("a collection file has at most 64 MiB"));
+        }
+
+        Ok(())
     }
 
     fn next_generation(&self) -> Result<u64, Failure> {

@@ -1,0 +1,115 @@
+//! The errors of a whole store.
+
+use std::{fmt, io};
+
+use operculum_crypto::Fault;
+
+use crate::{Failure, Reason};
+
+/// Why the store does not open or does not change.
+#[derive(Debug)]
+pub enum Error {
+    /// A file breaks a rule of the format.
+    Refused {
+        /// The name of the file.
+        file: String,
+        /// The rule.
+        reason: Reason,
+    },
+    /// `keys` is missing, and `keys.copy` cannot replace it.
+    NoKeyFile,
+    /// The system cannot read `keys` now, so no change may replace it.
+    KeysUnreadable,
+    /// The change would break this rule.
+    Invalid(&'static str),
+    /// The library or the system failed. This says nothing about the password.
+    Fault(Fault),
+    /// Another program holds the lock, or changed the store since this one read it.
+    InUse,
+    /// The directory belongs to another user, or others can enter it.
+    Directory,
+    /// `init` found a file.
+    NotEmpty,
+    /// The new file is in place, and a power loss can bring the old one back.
+    NotDurable(io::Error),
+    /// `keys` is new and in place, but not the copy, which can still hold a slot that the change
+    /// removed.
+    CopyStale(Box<Self>),
+    /// A call of the system failed. The old file is in place.
+    Io {
+        /// What the call was for.
+        step: &'static str,
+        /// The error of the system.
+        error: io::Error,
+    },
+}
+
+impl Error {
+    /// Name the file of a failure.
+    pub(crate) fn of_file(file: &str, failure: impl Into<Failure>) -> Self {
+        match failure.into() {
+            Failure::Refused(reason) => Self::Refused {
+                file: file.to_owned(),
+                reason,
+            },
+            Failure::Invalid(rule) => Self::Invalid(rule),
+            Failure::Fault(fault) => Self::Fault(fault),
+        }
+    }
+
+    /// Name the step of a call that failed.
+    pub(crate) fn at<E: Into<io::Error>>(step: &'static str) -> impl FnOnce(E) -> Self {
+        move |error| Self::Io {
+            step,
+            error: error.into(),
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused {
+                file,
+                reason: Reason::Password,
+            } => write!(
+                formatter,
+                "{file}: refused (password): the password is wrong, or the file was changed"
+            ),
+            Self::Refused { file, reason } => write!(formatter, "{file}: refused ({reason})"),
+            Self::NoKeyFile => {
+                formatter.write_str("keys: missing, and keys.copy cannot replace it")
+            }
+            Self::KeysUnreadable => formatter.write_str(
+                "keys: refused (unreadable). Nothing was written, because the error can pass and \
+                 keys.copy can be older. To use keys.copy, move keys away and run \
+                 `operculum verify --repair`",
+            ),
+            Self::Invalid(rule) => formatter.write_str(rule),
+            Self::Fault(fault) => fault.fmt(formatter),
+            Self::InUse => {
+                formatter.write_str("in use: another program holds the store or changed it")
+            }
+            Self::Directory => formatter.write_str(
+                "the data directory must belong to you and have mode 0700, without a link",
+            ),
+            Self::NotEmpty => formatter.write_str(
+                "the data directory holds files. If an `operculum init` stopped there and `keys` \
+                 does not exist, remove the directory and try again",
+            ),
+            Self::NotDurable(error) => write!(
+                formatter,
+                "not durable: the new file is in place, but a power loss can bring the old one \
+                 back: {error}"
+            ),
+            Self::CopyStale(error) => write!(
+                formatter,
+                "copy stale: `keys` is new and in use, but `keys.copy` is old or missing, or a \
+                 power loss can make it so. An old one opens with a removed password. Run `operculum verify --repair`: {error}"
+            ),
+            Self::Io { step, error } => write!(formatter, "cannot {step}: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}

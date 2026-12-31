@@ -333,6 +333,16 @@ fn a_change_seals_only_its_own_part() {
         .replace(id, None, Some(&secret("", b"new").unwrap()), TIME + 1)
         .unwrap();
     let after = login.encode().unwrap();
+    let times: Vec<_> = login
+        .items()
+        .map(|item| (item.created - TIME, item.modified - TIME))
+        .collect();
+    assert_eq!(times, [(0, 0), (0, 1)]);
+    assert_eq!(login.modified(), TIME + 1);
+    login
+        .insert(&meta, &secret("", b"").unwrap(), TIME + 2)
+        .unwrap();
+    assert_eq!((login.created(), login.modified()), (TIME, TIME + 2));
 
     // The open fields before the first item hold the times and the count.
     assert_eq!(before[99..first_end], after[99..first_end]);
@@ -379,4 +389,48 @@ fn open_leaves_each_secret_sealed() {
     );
     assert_eq!(login.check_all(), Err(Reason::Sealed));
     assert!(login.secret(2).is_ok());
+}
+
+#[test]
+fn a_full_collection_keeps_a_state_that_it_can_write() {
+    let meta = Meta::new("", []).unwrap();
+    let large = secret("", &vec![7; 1_048_576]).unwrap();
+    let last = secret("", &vec![7; 1_032_896]).unwrap();
+    // With the shorter label, the last item ends at 64 MiB. The other one misses by one byte.
+    for (label, items) in [(34, 64), (35, 63)] {
+        let (keys, master) = KeyFile::create(&password("synthetic"), Cost::FLOOR).unwrap();
+        let label = "l".repeat(label);
+        let mut login =
+            Collection::create("login", &label, keys.store_id(), &master, TIME).unwrap();
+        let first = login
+            .insert(&meta, &secret("", b"").unwrap(), TIME)
+            .unwrap();
+        login.replace(first, None, Some(&large), TIME).unwrap();
+        for _ in 1..63 {
+            login.insert(&meta, &large, TIME).unwrap();
+        }
+
+        let inserted = login.insert(&meta, &last, TIME);
+        assert_eq!(inserted.is_ok(), items == 64, "{inserted:?}");
+        if let Ok(id) = inserted {
+            assert_eq!(login.encode().unwrap().len(), 67_108_864);
+            let replaced = login.replace(id, None, Some(&large), TIME);
+            assert!(matches!(replaced, Err(Failure::Invalid(_))));
+            assert_eq!(login.secret(id).unwrap().value().expose().len(), 1_032_896);
+        }
+
+        assert_eq!(login.items().len(), items);
+        assert!(login.encode().is_ok());
+    }
+}
+
+#[test]
+fn a_message_never_shows_the_content_of_an_item() {
+    let meta = Meta::new("synthetic", [("number", "one")]).unwrap();
+    let texts = [
+        format!("{meta:?}"),
+        format!("{:?}", secret("text/plain", b"one").unwrap()),
+        format!("{:?}", password("synthetic")),
+    ];
+    assert_eq!(texts, ["[redacted]"; 3]);
 }
