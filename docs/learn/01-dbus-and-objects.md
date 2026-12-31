@@ -59,7 +59,7 @@ The [Secret Service API](https://specifications.freedesktop.org/secret-service/l
 | Collection | `/collection/login` | Hold items, as a folder does |
 | Item | `/collection/login/0000000000000000` | Hold one secret, its label and its attributes |
 | Session | `/session/1` | Hold the agreement on how secrets cross the bus |
-| Prompt | `/prompt/1` | Ask the user for something, such as a password |
+| Prompt | `/prompt/5d3c0f9a41b27e68_1` | Wait until the user unlocks the keyring |
 
 A second path of a collection is an **alias**. A client stores its items at `/aliases/default` and does not need the name of the collection.
 

@@ -165,4 +165,13 @@ impl Control {
     pub async fn report(&self) -> Result<Option<StoreReport>, Ended> {
         self.owner.send(|owned| owned.keyring().report()).await
     }
+
+    /// The number of prompts that wait for an unlock.
+    ///
+    /// # Errors
+    ///
+    /// `Ended`.
+    pub async fn waiting(&self) -> Result<usize, Ended> {
+        self.owner.send(|owned| owned.waiting()).await
+    }
 }

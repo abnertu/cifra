@@ -121,10 +121,10 @@ impl<I: Interface> Interface for Guarded<I> {
         emitter: &SignalEmitter<'_>,
     ) -> fdo::Result<HashMap<String, OwnedVariant>> {
         let all = catch(self.interface.get_all(server, connection, header, emitter)).await??;
-        // zbus leaves out each property whose getter fails. An object that is gone then looks
-        // like one without properties, so the probe asks for its error.
-        if all.is_empty()
-            && let Some(probe) = self.probe
+        // zbus leaves out each property whose getter fails. The object would then look like one with
+        // fewer properties, so the probe asks for its error.
+        if let Some(probe) = self.probe
+            && !all.contains_key(probe)
             && let Some(Err(error)) = self.get(probe, server, connection, header, emitter).await
         {
             return Err(fdo::Error::ZBus(zbus::Error::DBus(error.into())));

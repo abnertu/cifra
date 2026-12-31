@@ -92,7 +92,7 @@ Use synthetic secrets only.
 
 The [reference](docs/reference/) lists each option and each member of the D-Bus interfaces.
 
-The private bus starts no other program, so these commands cannot reach your keyring. The checks also run Git, Python `secretstorage` and `busctl` against the daemon. [Durability](docs/durability.md) says what survives a crash, and what does not.
+The private bus starts no other program, so these commands cannot reach your keyring. The checks also run Git, Python `secretstorage` and `busctl` against the daemon. [Durability](docs/durability.md) says what survives a crash, and what does not. [The clients](docs/clients.md) says what each program does while the keyring is locked.
 
 ## License
 

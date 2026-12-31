@@ -13,7 +13,8 @@ use rustix::io::Errno;
 
 use crate::keyring::{
     Act, Applied, Attributes, CollectionInfo, DEFAULT, Edit, ItemId, ItemInfo, KeyState, Keyring,
-    LOGIN, NewItem, OpenFault, Proof, Refusal, StorageFault, StoreReport, Stored, pairs,
+    LOGIN, LOGIN_LABEL, NewItem, OpenFault, Proof, Refusal, StorageFault, StoreReport, Stored,
+    pairs,
 };
 use crate::memory::{MemoryKeyring, now};
 
@@ -358,12 +359,20 @@ impl Keyring for DurableKeyring {
 
     fn alias(&self, alias: &str) -> Result<Option<String>, Refusal> {
         if alias == DEFAULT {
-            self.ready()?;
-
             return Ok(Some(LOGIN.to_owned()));
         }
 
         self.session.alias(alias)
+    }
+
+    fn front(&self, name: &str) -> Result<(String, bool), Refusal> {
+        if name == LOGIN && matches!(self.login, Login::Stopped(_)) {
+            return Ok((LOGIN_LABEL.to_owned(), true));
+        }
+
+        let info = self.collection(name)?;
+
+        Ok((info.label, info.locked))
     }
 
     fn collection(&self, name: &str) -> Result<CollectionInfo, Refusal> {
@@ -372,7 +381,7 @@ impl Keyring for DurableKeyring {
         }
 
         let (label, created, modified) = match &self.login {
-            Login::NoStore => ("Login", 0, 0),
+            Login::NoStore => (LOGIN_LABEL, 0, 0),
             Login::Locked(view) => (view.label(), view.created(), view.modified()),
             Login::Open(open, _) => (open.label(), open.created(), open.modified()),
             Login::Stopped(_) => return Err(STOPPED),

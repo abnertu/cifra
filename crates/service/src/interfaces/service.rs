@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cifra_transport::{DH, PLAIN, Transport};
 use zbus::message::Header;
@@ -6,9 +6,9 @@ use zbus::object_server::SignalEmitter;
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant, interface};
 
 use super::{Context, WireSecret, caller, label, seal};
+use crate::clients::Wait;
 use crate::error::Error;
 use crate::keyring::{Attributes, Refusal};
-use crate::owner::Owned;
 use crate::path;
 
 /// The object that manages the sessions and the collections.
@@ -70,6 +70,8 @@ impl Service {
                     return Ok(None);
                 };
 
+                // The alias of a stopped collection has an answer, and the collection has none.
+                owned.keyring().collection(&collection)?;
                 if let Some(label) = new_label {
                     owned.rename(&collection, label)?;
                 }
@@ -114,7 +116,8 @@ impl Service {
 
     /// Return the objects that are open. A prompt covers the others.
     ///
-    /// The answer leaves out a path without an object. A client can have 4096 open prompts, and a
+    /// The answer leaves out a path without an object. A stopped collection gives a prompt for each
+    /// path below it. The prompt names each path only once. A client can have 4096 open prompts, and a
     /// further one gets `LimitsExceeded`.
     #[zbus(out_args("unlocked", "prompt"))]
     async fn unlock(
@@ -128,8 +131,7 @@ impl Service {
             .owner
             .ask(move |owned| {
                 let known = objects.into_iter().filter_map(|object| {
-                    let collection = collection_of(owned, &object).ok()?;
-                    let locked = owned.keyring().collection(&collection).ok()?.locked;
+                    let locked = owned.is_locked(&object).ok()?;
 
                     Some((object, locked))
                 });
@@ -137,12 +139,22 @@ impl Service {
                 Ok(known.partition(|(_, locked)| *locked))
             })
             .await?;
-        let unlocked = unlocked.into_iter().map(|(object, _)| object).collect();
+        let paths = |found: Vec<_>| found.into_iter().map(|(object, _)| object).collect();
+        let (mut locked, unlocked): (Vec<OwnedObjectPath>, _) = (paths(locked), paths(unlocked));
+        // A prompt can live for hours, so it keeps each path only once.
+        let mut seen = HashSet::new();
+        locked.retain(|object| seen.insert(object.clone()));
         if locked.is_empty() {
             return Ok((unlocked, path::none()));
         }
 
-        let prompt = self.0.clients.prompts.add(client, ())?;
+        let prompt = self.0.clients.prompts.add(
+            client,
+            Wait {
+                objects: locked,
+                is_asked: false,
+            },
+        )?;
         self.0.forget_if_gone(client).await?;
 
         Ok((unlocked, path::child(path::PROMPTS, &prompt)))
@@ -163,7 +175,8 @@ impl Service {
             .ask(move |owned| {
                 let mut locked = Vec::new();
                 for object in objects {
-                    let result = collection_of(owned, &object)
+                    let result = owned
+                        .collection_of(&object)
                         .and_then(|collection| owned.lock(&collection));
                     if result == Ok(true) {
                         locked.push(object);
@@ -215,8 +228,8 @@ impl Service {
             .collect()
     }
 
-    /// Return the collection with the alias, or `/` when no collection has it. The answer is
-    /// `IOError` when a file of that collection has a fault.
+    /// Return the collection with the alias, or `/` when no collection has it. A collection whose file
+    /// has a fault keeps its alias.
     #[zbus(out_args("collection"))]
     async fn read_alias(&self, name: String) -> Result<OwnedObjectPath, Error> {
         let collection = self
@@ -272,15 +285,4 @@ impl Service {
         emitter: &SignalEmitter<'_>,
         collection: ObjectPath<'_>,
     ) -> zbus::Result<()>;
-}
-
-/// The collection at `object`, or the collection of the item there.
-fn collection_of(owned: &Owned, object: &str) -> Result<String, Refusal> {
-    let keyring = owned.keyring();
-    path::parse_collection(keyring, object).or_else(|_| {
-        let id = path::parse_item(object)?;
-        keyring.item(&id)?;
-
-        Ok(id.collection)
-    })
 }

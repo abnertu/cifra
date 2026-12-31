@@ -178,7 +178,7 @@ Interface `org.freedesktop.Secret.Prompt`, at each object below `/org/freedeskto
 
 ### Prompt.Prompt
 
-Complete the prompt as dismissed, because the daemon cannot ask the user yet.
+Wait for the unlock of the screen or for `cifra unlock`. The daemon shows no dialog, and the wait has no time limit. `Completed` comes at the first unlock that opens one of the objects.
 
 | Argument    | Type | Direction |
 | ----------- | ---- | --------- |
@@ -190,7 +190,7 @@ Dismiss the prompt.
 
 ### Prompt.Completed
 
-The prompt ended, and its object is gone. The result holds the objects that it opened.
+The prompt ended, and its object is gone. The result holds the objects that are open, with the paths of `Unlock`.
 
 | Argument    | Type |
 | ----------- | ---- |
@@ -245,7 +245,7 @@ While a file of the store has a fault, the answer is `IOError` and no empty list
 
 Return the objects that are open. A prompt covers the others.
 
-The answer leaves out a path without an object. A client can have 4096 open prompts, and a further one gets `LimitsExceeded`.
+The answer leaves out a path without an object. A stopped collection gives a prompt for each path below it. The prompt names each path only once. A client can have 4096 open prompts, and a further one gets `LimitsExceeded`.
 
 | Argument   | Type | Direction |
 | ---------- | ---- | --------- |
@@ -279,7 +279,7 @@ The answer leaves out a locked item, and also a path without an item. While a fi
 
 ### Service.ReadAlias
 
-Return the collection with the alias, or `/` when no collection has it. The answer is `IOError` when a file of that collection has a fault.
+Return the collection with the alias, or `/` when no collection has it. A collection whose file has a fault keeps its alias.
 
 | Argument     | Type | Direction |
 | ------------ | ---- | --------- |

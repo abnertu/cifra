@@ -389,7 +389,7 @@ class SessionTest(DaemonTest):
 
 
 class PromptTest(DaemonTest):
-    """Chapter 9: without a prompter, each prompt completes as dismissed."""
+    """Chapter 9: a prompt waits for an unlock, which this keyring has not. `Dismiss` ends it."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -402,17 +402,25 @@ class PromptTest(DaemonTest):
 
         return prompt
 
-    def test_prompt_and_dismiss(self) -> None:
-        for member, signature, body in (("Prompt", "s", ("",)), ("Dismiss", "", ())):
-            with self.subTest(member), self.client.signals("Prompt", "Completed") as completed:
+    def test_dismiss(self) -> None:
+        for is_asked in (False, True):
+            with self.subTest(is_asked), self.client.signals("Prompt", "Completed") as completed:
                 prompt = self.unlock()
-                self.client.call(prompt, f"{SECRET}.Prompt", member, signature, *body)
+                if is_asked:
+                    # A second call changes nothing.
+                    for _ in range(2):
+                        self.client.call(prompt, f"{SECRET}.Prompt", "Prompt", "s", "")
+
+                self.client.call(prompt, f"{SECRET}.Prompt", "Dismiss")
 
                 path, (dismissed, result) = self.client.next_signal(completed)
 
                 self.assertEqual((path, dismissed, result), (prompt, True, ("ao", [])))
-                with self.refused(*GONE):
-                    self.client.call(prompt, f"{SECRET}.Prompt", member, signature, *body)
+                for member, signature, body in (("Prompt", "s", ("",)), ("Dismiss", "", ())):
+                    with self.refused(*GONE):
+                        self.client.call(prompt, f"{SECRET}.Prompt", member, signature, *body)
+
+                self.assertEqual(list(completed), [])
 
         self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", True))
 

@@ -1,6 +1,6 @@
 # 0013: Keep no key and no opened text in a locked collection
 
-Status: accepted, 2026-12-31
+Status: accepted, 2026-12-31. [ADR 0017](0017-a-prompt-waits.md) changes what a stopped collection answers to `ReadAlias` and `Unlock`.
 
 ## Context
 

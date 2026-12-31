@@ -4,11 +4,12 @@ use cifra_control::{Code, Report};
 use cifra_store::Secret;
 
 use crate::keyring::{
-    Applied, Attributes, CollectionInfo, Edit, ItemId, ItemInfo, KeyState, Keyring, NewItem,
-    OpenFault, Refusal, StorageFault, StoreReport, Stored,
+    Applied, Attributes, CollectionInfo, DEFAULT, Edit, ItemId, ItemInfo, KeyState, Keyring, LOGIN,
+    LOGIN_LABEL, NewItem, OpenFault, Refusal, StorageFault, StoreReport, Stored,
 };
 
-/// It refuses each call and each password at once, and it reads no file of the store.
+/// It refuses each secret, each search and each password at once, and it reads no file of the store.
+/// A client that asks for an unlock waits.
 pub struct WaitingKeyring(String);
 
 impl WaitingKeyring {
@@ -36,8 +37,20 @@ impl Keyring for WaitingKeyring {
         Vec::new()
     }
 
-    fn alias(&self, _: &str) -> Result<Option<String>, Refusal> {
-        Err(REFUSAL)
+    fn alias(&self, alias: &str) -> Result<Option<String>, Refusal> {
+        if alias == DEFAULT {
+            Ok(Some(LOGIN.to_owned()))
+        } else {
+            Err(REFUSAL)
+        }
+    }
+
+    fn front(&self, name: &str) -> Result<(String, bool), Refusal> {
+        if name == LOGIN {
+            Ok((LOGIN_LABEL.to_owned(), true))
+        } else {
+            Err(REFUSAL)
+        }
     }
 
     fn collection(&self, _: &str) -> Result<CollectionInfo, Refusal> {

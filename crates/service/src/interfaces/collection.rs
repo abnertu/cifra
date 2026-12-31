@@ -25,6 +25,20 @@ impl Collection {
             })
             .await
     }
+
+    /// The label and the lock, which a stopped collection has too.
+    async fn front(&self, emitter: &SignalEmitter<'_>) -> Result<(String, bool), Error> {
+        let path = emitter.path().to_string();
+
+        self.0
+            .owner
+            .ask(move |owned| {
+                let name = path::parse_collection(owned.keyring(), &path)?;
+
+                owned.keyring().front(&name)
+            })
+            .await
+    }
 }
 
 #[interface(name = "org.freedesktop.Secret.Collection")]
@@ -123,7 +137,7 @@ impl Collection {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<String, Error> {
-        Ok(self.info(&emitter).await?.label)
+        Ok(self.front(&emitter).await?.0)
     }
 
     #[zbus(property)]
@@ -150,7 +164,7 @@ impl Collection {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<bool, Error> {
-        Ok(self.info(&emitter).await?.locked)
+        Ok(self.front(&emitter).await?.1)
     }
 
     /// The time of the creation, in seconds since 1970.

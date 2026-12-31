@@ -361,6 +361,9 @@ impl Daemon {
         let Ok(Some(store)) = self.control.report().await else {
             return ended();
         };
+        let Ok(waiting) = self.control.waiting().await else {
+            return ended();
+        };
         let mut report = Report::default();
         report.add(
             "daemon",
@@ -383,6 +386,8 @@ impl Daemon {
             if is_unlocking { "running" } else { "idle" },
             false,
         );
+        // It is no fault: a session can start its programs before the first unlock.
+        report.add("prompts", format!("{waiting} waiting"), false);
         let is_locked = memory_locked();
         report.add(
             "memory lock",

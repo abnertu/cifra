@@ -192,10 +192,12 @@ The check `power-cut` runs the daemon on ext4, btrfs and XFS in a virtual machin
 
 A client must never take a fault for an empty keyring. Chromium makes a new key after two empty searches, and its old data is then lost.
 
-So a stopped `login` is not in `Collections`. Each call that would reach it answers `org.freedesktop.DBus.Error.IOError` with `stopped: run cifra status`. `SearchItems` and `GetSecrets` of the service and `ReadAlias` of `default` do the same.
+So a stopped `login` is not in `Collections`. A search, a secret and a change answer `org.freedesktop.DBus.Error.IOError` with `stopped: run cifra status`.
+
+An error is not safe for each call. Chromium 159 takes an error of `ReadAlias` as the end of its key, and removes its cookies. So `ReadAlias` of `default`, `Label`, `Locked` and `Unlock` answer as for a locked collection. The client then waits at a prompt until the collection opens ([ADR 0017](adr/0017-a-prompt-waits.md)).
 
 The sources of the clients show the effect:
 
-- Chromium ends in a failure at `ReadAlias`, and makes no key (`freedesktop_secret_key_provider.cc`).
+- Chromium waits at the prompt, and makes no key (`freedesktop_secret_key_provider.cc`).
 - libsecret gives the error to its caller. It creates a collection only after `NoSuchObject` and two similar errors (`secret-methods.c`).
 - Git prints `lookup failed` and asks the user (`git-credential-libsecret.c`).

@@ -1,14 +1,20 @@
 //! The task that owns the keyring (ADR 0006).
 
-use tokio::sync::{mpsc, oneshot};
+use std::io::{self, Write};
+use std::sync::Arc;
 
 use cifra_store::Unlocked;
+use tokio::sync::{mpsc, oneshot};
+use zbus::OwnedObjectPath;
+use zbus::names::{OwnedUniqueName, UniqueName};
 
+use crate::clients::Clients;
 use crate::control::{Ended, Gate};
 use crate::error::Error;
 use crate::keyring::{
     Act, Applied, Edit, ItemId, Keyring, NewItem, OpenFault, Proof, Refusal, StorageFault, Stored,
 };
+use crate::path;
 
 /// The number of calls that wait before a further one waits for its place.
 const QUEUE: usize = 64;
@@ -29,6 +35,12 @@ pub enum Change {
     Changed(ItemId),
     /// The end of an item.
     Deleted(ItemId),
+    /// The end of a prompt, with the objects that are open now. Without one, it is dismissed.
+    Unlocked {
+        client: OwnedUniqueName,
+        prompt: String,
+        opened: Vec<OwnedObjectPath>,
+    },
 }
 
 /// The keyring in the hands of its task. Each change goes through a method that announces it.
@@ -36,6 +48,10 @@ pub struct Owned {
     keyring: Box<dyn Keyring>,
     /// It has no limit, so the owner never waits for the bus.
     changes: mpsc::UnboundedSender<Change>,
+    /// The prompts of the clients.
+    clients: Arc<Clients>,
+    /// Whether the log has its line about a program that waits for this unlock.
+    is_wait_told: bool,
     /// The number of times that a client asked for a lock.
     locks: u64,
 }
@@ -117,7 +133,7 @@ impl Owned {
     }
 
     /// Announce what a lock or an unlock changed.
-    fn announce_states(&self, before: &[(String, bool)]) {
+    fn announce_states(&mut self, before: &[(String, bool)]) {
         let after = self.states();
         let find = |states: &[(String, bool)], name: &str| {
             states
@@ -132,10 +148,96 @@ impl Owned {
         }
 
         for (name, locked) in &after {
+            if !*locked && find(before, name) != Some(false) {
+                self.is_wait_told = false;
+            }
+
             match find(before, name) {
                 None => self.announce(Change::Served(name.clone())),
                 Some(old) if old != *locked => self.announce(Change::Collection(name.clone())),
                 Some(_) => {}
+            }
+        }
+
+        self.end_prompts();
+    }
+
+    /// The collection at `object`, or the collection of the item there.
+    pub fn collection_of(&self, object: &str) -> Result<String, Refusal> {
+        path::parse_collection(self.keyring(), object).or_else(|_| {
+            let id = path::parse_item(object)?;
+            match self.keyring.item(&id) {
+                // Nobody knows the items of a stopped collection, so a client waits for each.
+                Ok(_) | Err(Refusal::Storage(_)) => Ok(id.collection),
+                Err(refusal) => Err(refusal),
+            }
+        })
+    }
+
+    /// Whether the collection of `object` is locked.
+    pub fn is_locked(&self, object: &str) -> Result<bool, Refusal> {
+        let collection = self.collection_of(object)?;
+
+        Ok(self.keyring.front(&collection)?.1)
+    }
+
+    /// Let a prompt of `client` wait, or end it when one of its objects is open. Return whether the
+    /// prompt exists.
+    pub fn wait_for_unlock(&mut self, client: &UniqueName<'_>, prompt: &str) -> bool {
+        let clients = self.clients.clone();
+        let exists = clients
+            .prompts
+            .change(client, prompt, |wait| wait.is_asked = true);
+        self.end_prompts();
+        if self.waiting() > 0 && !self.is_wait_told {
+            self.is_wait_told = true;
+            // `eprintln` would panic without a reader.
+            let _ = writeln!(
+                io::stderr(),
+                "cifrad: a program waits for the keyring. Lock and unlock the screen, or run \
+                 `cifra unlock`. When it still waits, run `cifra status`"
+            );
+        }
+
+        exists
+    }
+
+    /// The number of prompts that wait.
+    pub fn waiting(&self) -> usize {
+        let prompts = self.clients.prompts.all();
+
+        prompts.iter().filter(|(_, _, wait)| wait.is_asked).count()
+    }
+
+    /// End each prompt that waits and has an open object. A prompt without any object left ends as
+    /// dismissed, because no unlock would end it.
+    fn end_prompts(&mut self) {
+        for (client, prompt, wait) in self.clients.prompts.all() {
+            if !wait.is_asked {
+                continue;
+            }
+
+            let mut is_waiting = false;
+            let mut opened = Vec::new();
+            for object in wait.objects {
+                match self.is_locked(&object) {
+                    Ok(false) => opened.push(object),
+                    Err(Refusal::NoSuchObject) => {}
+                    Ok(true) | Err(_) => is_waiting = true,
+                }
+            }
+
+            if opened.is_empty() && is_waiting {
+                continue;
+            }
+
+            // Without its entry, the client dismissed the prompt or left.
+            if self.clients.prompts.remove(&client, &prompt).is_some() {
+                self.announce(Change::Unlocked {
+                    client,
+                    prompt,
+                    opened,
+                });
             }
         }
     }
@@ -211,7 +313,9 @@ impl Owner {
     /// changes that it makes.
     ///
     /// The task waits for its keyring at the gate, and each call waits behind it.
-    pub fn new() -> (
+    pub fn new(
+        clients: Arc<Clients>,
+    ) -> (
         Self,
         impl Future<Output = ()> + Send,
         Gate,
@@ -227,6 +331,8 @@ impl Owner {
             let mut owned = Owned {
                 keyring,
                 changes,
+                clients,
+                is_wait_told: false,
                 locks: 0,
             };
             while let Some(job) = queue.recv().await {

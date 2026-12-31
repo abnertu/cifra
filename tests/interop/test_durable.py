@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 import unittest
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
@@ -164,9 +164,11 @@ class LockedTest(DurableTest):
         self.assertEqual(opened, [])
         with client.signals("Prompt", "Completed") as completed:
             client.call(prompt, f"{SECRET}.Prompt", "Prompt", "s", "")
-            _, (dismissed, _result) = client.next_signal(completed)
+            self.assertEqual(client.service("SearchItems", "a{ss}", {"number": "none"}), ([], []))
+            self.assertEqual(list(completed), [])
+            client.call(prompt, f"{SECRET}.Prompt", "Dismiss")
+            self.assertEqual(client.next_signal(completed), (prompt, (True, ("ao", []))))
 
-        self.assertTrue(dismissed)
         kept = client.create(session, "session", {}, b"in memory", collection=SESSION)
         self.assertEqual(client.read(session, kept), b"in memory")
 
@@ -216,6 +218,240 @@ class LockedTest(DurableTest):
             self.assert_locked_view()
 
 
+class PromptTest(DurableTest):
+    """A client waits at its prompt until the keyring opens."""
+
+    def ask(self, client: Client, *objects: str) -> str:
+        """Unlock the objects, and begin to wait."""
+        opened, prompt = client.service("Unlock", "ao", list(objects))
+        self.assertEqual(opened, [])
+        client.call(prompt, f"{SECRET}.Prompt", "Prompt", "s", "")
+
+        return prompt
+
+    def assert_prompts(self, count: int) -> None:
+        """The line of the report. It is no fault, so the exit status stays 0."""
+        self.assertEqual(self.report()["prompts"], f"{count} waiting")
+
+    def test_an_unlock_ends_each_wait_one_time(self) -> None:
+        first, second = self.connect(), self.connect()
+        item = path_of(self.read_login().items[0])
+        with (
+            first.signals("Prompt", "Completed") as to_first,
+            second.signals("Prompt", "Completed") as to_second,
+        ):
+            dismissed = self.ask(first, LOGIN)
+            waiting = self.ask(first, item, f"{LOGIN}/none", DEFAULT)
+            other = self.ask(second, LOGIN)
+            self.assert_prompts(3)
+
+            first.call(dismissed, f"{SECRET}.Prompt", "Dismiss")
+            self.assertEqual(first.next_signal(to_first), (dismissed, (True, ("ao", []))))
+            self.unlock(b"another", status=5)
+            self.assert_prompts(2)
+
+            # Each path comes back as the client sent it.
+            self.unlock()
+            self.assertEqual(
+                first.next_signal(to_first), (waiting, (False, ("ao", [item, DEFAULT])))
+            )
+            self.assertEqual(second.next_signal(to_second), (other, (False, ("ao", [LOGIN]))))
+
+            self.cifra("lock")
+            self.unlock()
+            # The answer of a call comes after each signal before it.
+            for client, signals in ((first, to_first), (second, to_second)):
+                client.service("ReadAlias", "s", "default")
+                self.assertEqual(list(signals), [])
+
+        self.assert_prompts(0)
+
+    def test_one_line_for_each_locked_period(self) -> None:
+        line = "a program waits for the keyring"
+        for period in range(1, 4):
+            for _ in range(2):
+                prompt = self.ask(self.client, LOGIN)
+                self.client.call(prompt, f"{SECRET}.Prompt", "Dismiss")
+
+            self.assertEqual(self.log.read_text().count(line), period, self.log.read_text())
+            self.unlock()
+            self.cifra("lock")
+
+    def test_a_wait_without_an_object(self) -> None:
+        """A deleted item, and an item that a stopped collection could not know."""
+        item = path_of(self.read_login().items[0])
+        gone = f"{LOGIN}/9999"
+        dismissed = (True, ("ao", []))
+        with self.client.signals("Prompt", "Completed") as completed:
+            _opened, prompt = self.client.service("Unlock", "ao", [item])
+            self.unlock()
+            self.client.item(item, "Delete")
+            self.client.call(prompt, f"{SECRET}.Prompt", "Prompt", "s", "")
+            self.assertEqual(self.client.next_signal(completed), (prompt, dismissed))
+
+            self.cifra("lock")
+            login = self.store / "login.collection"
+            good = login.read_bytes()
+            login.write_bytes(store_vectors.flip(good, 200))
+            self.unlock(status=6)
+            prompt = self.ask(self.client, gone)
+            # The same path two times ends as one.
+            other = self.ask(self.client, gone, LOGIN, LOGIN)
+            login.write_bytes(good)
+            self.unlock()
+            found = dict(self.client.next_signal(completed) for _ in range(2))
+            self.assertEqual(found, {prompt: dismissed, other: (False, ("ao", [LOGIN]))})
+
+        self.assert_prompts(0)
+
+    def test_real_clients_wait(self) -> None:
+        self.unlock()
+        host = "protocol=https\nhost=git.example\nusername=probe\n"
+        git = ("git", "-c", "credential.helper=", "-c", "credential.helper=libsecret", "credential")
+        for command, given in (
+            (("secret-tool", "store", "--label=probe", "app", "wait"), "synthetic-tool"),
+            ((*git, "approve"), f"{host}password=synthetic-git\n"),
+        ):
+            subprocess.run(command, input=given, text=True, check=True, timeout=30)
+
+        self.cifra("lock")
+        unlock = """
+import secretstorage
+connection = secretstorage.dbus_init()
+(item,) = secretstorage.search_items(connection, {"app": "wait"})
+print(item.unlock(), item.get_secret())
+"""
+        started: list[tuple[subprocess.Popen[str], str]] = []
+        for command, given, expected in (
+            (("secret-tool", "lookup", "app", "wait"), "", "synthetic-tool"),
+            ((*git, "fill"), f"{host}\n", "password=synthetic-git"),
+            ((sys.executable, "-c", unlock), "", "False b'synthetic-tool'"),
+        ):
+            pipe = subprocess.PIPE
+            client = subprocess.Popen(command, stdin=pipe, stdout=pipe, stderr=pipe, text=True)
+            self.addCleanup(client.communicate)
+            self.addCleanup(client.kill)
+            assert client.stdin is not None
+            client.stdin.write(given)
+            client.stdin.flush()
+            started.append((client, expected))
+
+        deadline = time.monotonic() + 20
+        while self.report()["prompts"] != "3 waiting":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+
+        self.unlock()
+        for client, expected in started:
+            with self.subTest(client.args):
+                output, errors = client.communicate(timeout=20)
+                self.assertEqual(client.returncode, 0, errors)
+                self.assertIn(expected, output)
+
+    def test_an_unlock_before_the_wait(self) -> None:
+        with self.client.signals("Prompt", "Completed") as completed:
+            _opened, prompt = self.client.service("Unlock", "ao", [LOGIN])
+            self.assert_prompts(0)
+            self.unlock()
+            self.assertEqual(list(completed), [])
+            self.client.call(prompt, f"{SECRET}.Prompt", "Prompt", "s", "")
+            self.assertEqual(self.client.next_signal(completed), (prompt, (False, ("ao", [LOGIN]))))
+
+    def test_a_client_that_leaves(self) -> None:
+        leaving = self.connect()
+        self.ask(leaving, LOGIN)
+        self.assert_prompts(1)
+        leaving.close()
+        deadline = time.monotonic() + 10
+        while self.report()["prompts"] != "0 waiting":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+
+    def test_a_wait_over_a_new_daemon(self) -> None:
+        """Chromium listens on the path of its prompt, for each sender of the name."""
+        with self.client.signals("Prompt", "Completed") as completed:
+            old = self.ask(self.client, LOGIN)
+            waiting = self.client
+            self.kill()
+            self.start()
+            prompt = self.ask(self.client, LOGIN)
+            self.assertNotEqual(prompt, old)
+
+            self.client.call(prompt, f"{SECRET}.Prompt", "Dismiss")
+            self.client.service("ReadAlias", "s", "default")
+            waiting.service("ReadAlias", "s", "default")
+            self.assertEqual(list(completed), [])
+
+
+class ChromiumTest(DurableTest):
+    """The calls of `freedesktop_secret_key_provider.cc` in Chromium 159.0.8154.112.
+
+    Chromium takes an error, a dismissed prompt and an answer after 3 seconds as the end of its key.
+    It then removes its cookies.
+    """
+
+    synthetic = False
+
+    def begin(self) -> tuple[Client, str, str]:
+        """The calls up to the wait. Return the client, the collection and the prompt."""
+        client = self.connect()
+        client.timeout = 3
+        (collection,) = client.service("ReadAlias", "s", "default")
+        self.assertNotEqual(collection, NONE)
+        client.get(collection, "Collection", "Label")
+        opened, prompt = client.service("Unlock", "ao", [collection])
+        self.assertEqual(opened, [])
+        self.assertNotEqual(prompt, NONE)
+
+        return client, collection, prompt
+
+    def read_key(self, unlock: Callable[[], object]) -> bytes:
+        """The key of a start before the unlock."""
+        client, collection, prompt = self.begin()
+        with client.signals("Prompt", "Completed") as completed:
+            client.call(prompt, f"{SECRET}.Prompt", "Prompt", "s", "")
+            unlock()
+            self.assertEqual(client.next_signal(completed), (prompt, (False, ("ao", [collection]))))
+
+        session = client.open_session()
+        attributes = {"application": "chromium"}
+        (found,) = client.collection(collection, "SearchItems", "a{ss}", attributes)
+        if not found:
+            key = b"synthetic-key"
+            client.create(session, "key", attributes, key, collection=collection, replace=True)
+
+            return key
+
+        self.assertEqual(client.service("Unlock", "ao", found), (found, NONE))
+        (secrets,) = client.service("GetSecrets", "aoo", found, session.path)
+
+        return session.open(secrets[found[0]])
+
+    def test_two_starts_have_one_key(self) -> None:
+        first = self.read_key(self.unlock)
+        self.kill()
+        self.start()
+
+        self.assertEqual(self.read_key(self.unlock), first)
+        self.assertEqual(len(self.client.get(LOGIN, "Collection", "Items")[1]), 1)
+
+    def test_a_stopped_collection(self) -> None:
+        """The client waits, because the file can come back."""
+        self.read_key(self.unlock)
+        self.kill()
+        login = self.store / "login.collection"
+        good = login.read_bytes()
+        login.write_bytes(store_vectors.flip(good, 200))
+        self.start()
+
+        def repair() -> None:
+            self.unlock(status=6)
+            login.write_bytes(good)
+            self.unlock()
+
+        self.assertEqual(self.read_key(repair), b"synthetic-key")
+
+
 class StartTest(DurableTest):
     def begin(self, name: str) -> None:
         """Start a daemon on a new copy of the first store."""
@@ -251,7 +487,6 @@ class StartTest(DurableTest):
         for call in (
             lambda: client.service("SearchItems", "a{ss}", SEARCH),
             lambda: client.service("GetSecrets", "aoo", [item], session.path),
-            lambda: client.service("ReadAlias", "s", "default"),
             lambda: client.create(session, "new", {}, b"synthetic", collection=DEFAULT),
             lambda: client.service("CreateCollection", "a{sv}s", {}, "default"),
             lambda: client.call(LOGIN, PROPERTIES, "GetAll", "s", f"{SECRET}.Collection"),
@@ -264,8 +499,15 @@ class StartTest(DurableTest):
             self.assertEqual(caught.exception.name, STORAGE)
             self.assertIn("stopped: run cifra status", str(caught.exception))
 
-        for member in ("Lock", "Unlock"):
-            self.assertEqual(client.service(member, "ao", [LOGIN, item]), ([], NONE))
+        self.assertEqual(client.service("Lock", "ao", [LOGIN, item]), ([], NONE))
+        # A client that wants an unlock waits, as at a locked collection.
+        self.assertEqual(client.service("ReadAlias", "s", "default"), (LOGIN,))
+        self.assertEqual(client.get(LOGIN, "Collection", "Label"), ("s", "Login"))
+        self.assertEqual(client.get(LOGIN, "Collection", "Locked"), ("b", True))
+        for path in (LOGIN, item):
+            opened, prompt = client.service("Unlock", "ao", [path])
+            self.assertEqual(opened, [])
+            self.assertNotEqual(prompt, NONE)
 
         result = run("secret-tool", "lookup", "application", "cifra")
         self.assertNotEqual(result.returncode, 0)
@@ -599,11 +841,16 @@ class InUseTest(UnitTest):
         start = time.monotonic()
         for call in (
             lambda: self.client.service("SearchItems", "a{ss}", {}),
-            lambda: self.client.get(LOGIN, "Collection", "Locked"),
-            lambda: self.client.service("ReadAlias", "s", "default"),
+            lambda: self.client.get(LOGIN, "Collection", "Items"),
         ):
             with self.refused(STORAGE):
                 call()
+
+        # A client that wants an unlock waits until the store is free and open.
+        self.assertEqual(self.client.service("ReadAlias", "s", "default"), (LOGIN,))
+        self.assertEqual(self.client.get(LOGIN, "Collection", "Label"), ("s", "Login"))
+        _opened, prompt = self.client.service("Unlock", "ao", [LOGIN])
+        self.client.call(prompt, f"{SECRET}.Prompt", "Prompt", "s", "")
 
         self.assertLess(time.monotonic() - start, 1)
         self.assert_refused_at_once("in use")
@@ -612,7 +859,9 @@ class InUseTest(UnitTest):
             self.recover.kill()
             self.assertEqual(self.client.next_signal(created), (ROOT, (LOGIN,)))
 
-        self.assert_works()
+        with self.client.signals("Prompt", "Completed") as completed:
+            self.assert_works()
+            self.assertEqual(self.client.next_signal(completed), (prompt, (False, ("ao", [LOGIN]))))
 
 
 class ProcessTest(DurableTest):
@@ -1034,6 +1283,7 @@ class StatusTest(DurableTest):
                 "daemon",
                 "store",
                 "unlock",
+                "prompts",
                 "memory lock",
                 "keys",
                 "keys.copy",

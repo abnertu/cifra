@@ -12,6 +12,9 @@ pub const LOGIN: &str = "login";
 /// The alias that a client uses when it names no collection.
 pub const DEFAULT: &str = "default";
 
+/// The label of `login` while no file gives one.
+pub const LOGIN_LABEL: &str = "Login";
+
 /// The lookup attributes of an item, by name.
 pub type Attributes = HashMap<String, String>;
 
@@ -290,11 +293,11 @@ pub trait Keyring: Send + 'static {
     /// The names of the collections that are served.
     fn collections(&self) -> Vec<String>;
 
-    /// The collection with this alias.
+    /// The collection with this alias, also when it is stopped.
     ///
     /// # Errors
     ///
-    /// `Refusal::Storage` when that collection is stopped.
+    /// `Refusal::Storage`.
     fn alias(&self, alias: &str) -> Result<Option<String>, Refusal>;
 
     /// The open parts of a collection.
@@ -303,6 +306,20 @@ pub trait Keyring: Send + 'static {
     ///
     /// `Refusal::NoSuchObject`.
     fn collection(&self, name: &str) -> Result<CollectionInfo, Refusal>;
+
+    /// The label of a collection, and whether it is locked.
+    ///
+    /// A stopped collection answers as a locked one. A client then waits at a prompt. Chromium takes
+    /// an error here as the end of its key, and removes its cookies.
+    ///
+    /// # Errors
+    ///
+    /// `Refusal::NoSuchObject`.
+    fn front(&self, name: &str) -> Result<(String, bool), Refusal> {
+        let info = self.collection(name)?;
+
+        Ok((info.label, info.locked))
+    }
 
     /// The items of a collection that have each of these attributes, also when it is locked.
     ///

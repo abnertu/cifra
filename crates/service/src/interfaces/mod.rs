@@ -64,7 +64,8 @@ pub async fn serve(server: &GuardedServer<'_>, context: Context) -> zbus::Result
     server.at(path::ROOT, Service(context.clone())).await?;
     for parent in [path::COLLECTIONS, path::ALIASES] {
         let collections = Collection(context.clone());
-        server.below(parent, collections, Some("Locked")).await?;
+        // A stopped collection has `Locked` and no `Items`, so `GetAll` gives no part of it.
+        server.below(parent, collections, Some("Items")).await?;
     }
 
     let items = Item(context.clone());
@@ -90,6 +91,15 @@ pub async fn emit(connection: &Connection, change: Change) -> zbus::Result<()> {
                 Change::Stopped(_) => Service::collection_deleted(&emitter, collection).await,
                 _ => Service::collection_changed(&emitter, collection).await,
             }
+        }
+        Change::Unlocked {
+            client,
+            prompt,
+            opened,
+        } => {
+            let emitter = SignalEmitter::new(connection, path::child(path::PROMPTS, prompt))?;
+
+            prompt::complete(emitter, client.inner().clone().into(), opened.clone()).await
         }
         Change::Created(id) | Change::Changed(id) | Change::Deleted(id) => {
             let parent = path::child(path::COLLECTIONS, &id.collection);

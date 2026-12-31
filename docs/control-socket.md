@@ -106,7 +106,7 @@ An exit would make systemd start the daemon again for each client that waits. So
 
 - It reads no file of the store.
 - It refuses each request with a password at once, with the answer 2 and before the hash.
-- A call of the bus gets the storage error at once. `Unlock` and `Lock` of the bus leave the keyring out of their answers.
+- A search, a secret and a change on the bus get the storage error at once. `Unlock` gives a prompt that waits for the keyring.
 - The keyring is locked when the daemon goes on.
 
 ## When the keyring has another password
@@ -161,6 +161,7 @@ The report is text with one fact in each line, in this order. It holds no label,
 daemon: running (version <v>, process <pid>)
 store: <directory> | none
 unlock: idle | running
+prompts: <count> waiting
 memory lock: ok | failed
 waiting: name-taken (<owner>) | in use (<reason>)
 keys: whole (generation <g>, <n> slots) | refused (<reason>) | missing
@@ -182,6 +183,7 @@ attention: <count>
 
 - A collection that is locked or open also shows its generation and the number of its items. So does a whole file of the history.
 - `history` tells whether the last change kept the generation before it ([Durability](durability.md#the-history)). It goes back to `ok` with the next change that does.
+- `prompts` counts the prompts of the clients that wait for an unlock. It is no fault.
 - `waiting` is there only for [a daemon that waits](#a-daemon-that-waits). The lines of the store then follow later.
 - `attention` counts the lines that need a person. These are:
   - `waiting`.

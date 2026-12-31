@@ -57,7 +57,7 @@ pub async fn serve(connection: &Connection) -> zbus::Result<(Tasks, Control)> {
     // The third argument is the new owner, so an empty one is the end of a client.
     let departures = bus.receive_name_owner_changed_with_args(&[(2, "")]).await?;
     let clients = Arc::new(Clients::default());
-    let (owner, owner_task, gate, changes) = Owner::new();
+    let (owner, owner_task, gate, changes) = Owner::new(clients.clone());
     let control = Control::new(owner.clone(), gate);
     let context = Context {
         owner,
