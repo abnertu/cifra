@@ -1,8 +1,17 @@
+<!-- Markdown has no centered block and no image width. -->
+<!-- rumdl-disable MD033 MD041 -->
+<div align="center">
+
+<img src="docs/assets/mascot.svg" width="120" alt="The mascot of Cifra, an animal in the form of a padlock">
+
 # Cifra
 
 An encrypted keyring for the passwords of your Linux applications.
 
 [![Validate](https://github.com/abnertu/cifra/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/abnertu/cifra/actions/workflows/validate.yml?query=branch%3Amain)
+
+</div>
+<!-- rumdl-enable MD033 MD041 -->
 
 **Not usable yet.** The daemon does not start with a login session yet, and no part of the code has an independent audit. It refuses the usual bus of a login session, `$XDG_RUNTIME_DIR/bus`. It does not know a login bus at another place, such as that of `dbus-launch`. Keep your secrets in [gnome-keyring](https://gitlab.gnome.org/GNOME/gnome-keyring) or [oo7](https://github.com/linux-credentials/oo7).
 
