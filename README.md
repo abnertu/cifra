@@ -14,6 +14,50 @@ It will protect stored secrets against a stolen disk and against a crash. It can
 
 The project also teaches its subject. Each milestone adds chapters with exercises.
 
+## Install
+
+Install [Nix](https://nixos.org/download/) with flakes, and build the daemon from a clone:
+
+```bash
+git clone https://github.com/abnertu/operculum
+cd operculum
+nix build
+```
+
+The build puts the daemon at `result/bin/operculumd` and installs nothing. With a current stable Rust, `cargo build --release` puts it at `target/release/operculumd`.
+
+## Usage
+
+Use synthetic secrets only. The daemon loses each item when it ends.
+
+1. Open a shell with the client programs, and in it a shell with a private bus:
+
+   ```bash
+   nix develop
+   dbus-run-session --config-file=tests/interop/bus.conf bash
+   ```
+
+2. Start the daemon on that bus:
+
+   ```bash
+   result/bin/operculumd --ephemeral &
+   ```
+
+3. Store an item, and read it back:
+
+   ```bash
+   printf synthetic | secret-tool store --label=Example service example
+   secret-tool lookup service example
+   ```
+
+4. Leave the shell. This ends the bus and the daemon:
+
+   ```bash
+   exit
+   ```
+
+The private bus starts no other program, so these commands cannot reach your keyring. The checks also run Git, Python `secretstorage` and `busctl` against the daemon.
+
 ## License
 
 [GPL-3.0-or-later](LICENSE)

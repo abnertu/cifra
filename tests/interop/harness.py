@@ -50,18 +50,9 @@ PRIME = int(
 )
 GENERATOR = 2
 
-# A bus that starts no service.
-BUS = """\
-<busconfig>
-  <type>session</type>
-  <listen>unix:path={socket}</listen>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-"""
+# The bus of the README. Only the place of its socket differs.
+BUS = Path(__file__).with_name("bus.conf").read_text()
+ANY_SOCKET = "unix:dir=/tmp"
 
 
 class RemoteError(Exception):
@@ -241,7 +232,8 @@ class DaemonTest(unittest.TestCase):
         runtime = self.home / self.runtime
         runtime.mkdir(mode=0o700, parents=True)
         config = self.home / "bus.conf"
-        config.write_text(BUS.format(socket=runtime / self.socket))
+        self.assertIn(ANY_SOCKET, BUS)
+        config.write_text(BUS.replace(ANY_SOCKET, f"unix:path={runtime / self.socket}"))
         bus = subprocess.Popen(
             ["dbus-daemon", f"--config-file={config}", "--nofork", "--print-address"],
             stdout=subprocess.PIPE,

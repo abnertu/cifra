@@ -19,6 +19,7 @@ fmt:
     yamlfmt .github .yamlfmt .yamllint.yml
     taplo fmt
     just --unstable --fmt
+    xmllint --format --output tests/interop/bus.conf tests/interop/bus.conf
 
 # Run one file of the interop tests against a debug build, such as `just interop clients`. Run it in `nix develop`.
 interop name *options:

@@ -21,6 +21,7 @@
         pkgs.cargo
         pkgs.deadnix
         pkgs.just
+        pkgs.libxml2 # xmllint
         pkgs.nixfmt
         pkgs.python3
         pkgs.ruff
@@ -155,6 +156,7 @@
             yamlfmt -lint .github .yamlfmt .yamllint.yml
             taplo fmt --check
             just --unstable --fmt --check
+            xmllint --format tests/interop/bus.conf | diff - tests/interop/bus.conf
           '';
 
           source-lint = sourceCheck "source-lint" ''
