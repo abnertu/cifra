@@ -31,9 +31,8 @@ fuzz_target!(|input: &[u8]| {
             let context = serialized::Context::new(LE, 0);
             let body = serialized::Data::new(bytes, context);
             if let Ok((secret, _)) = body.deserialize::<WireSecret>() {
-                let (_, parameters, value, _) = secret;
-                let _ = Transport::Plain.open(&parameters, value.clone());
-                let _ = SESSION.open(&parameters, value);
+                let _ = Transport::Plain.open(&secret.parameters, secret.value.clone());
+                let _ = SESSION.open(&secret.parameters, secret.value.clone());
             }
         }
         2 => {
@@ -44,7 +43,8 @@ fuzz_target!(|input: &[u8]| {
         }
         _ => {
             let sealed = SESSION.seal(&SecretBytes::new(bytes.to_vec()));
-            let opened = sealed.and_then(|sealed| SESSION.open(&sealed.parameters, sealed.value));
+            let opened =
+                sealed.and_then(|sealed| SESSION.open(&sealed.parameters, sealed.value.to_vec()));
 
             assert!(opened.is_ok_and(|opened| opened.expose() == bytes));
         }

@@ -32,13 +32,12 @@ pub enum Error {
     NoRandom,
 }
 
-/// A secret in the form that crosses the bus.
-#[derive(Debug, PartialEq, Eq)]
+/// A secret in the form that crosses the bus. It has no `Debug`, because `plain` hides nothing.
 pub struct Sealed {
     /// The parameters of the algorithm for this secret, such as the IV.
     pub parameters: Vec<u8>,
     /// The secret, encrypted unless the algorithm is `plain`.
-    pub value: Vec<u8>,
+    pub value: Zeroizing<Vec<u8>>,
 }
 
 /// The algorithm and the key of one session.
@@ -74,7 +73,7 @@ impl Transport {
         let Self::Dh(SessionKey(key)) = self else {
             return Ok(Sealed {
                 parameters: Vec::new(),
-                value: secret.expose().to_vec(),
+                value: Zeroizing::new(secret.expose().to_vec()),
             });
         };
 
@@ -85,7 +84,7 @@ impl Transport {
 
         Ok(Sealed {
             parameters: iv.to_vec(),
-            value,
+            value: Zeroizing::new(value),
         })
     }
 

@@ -51,6 +51,7 @@ impl From<std::io::Error> for Failure {
 
 impl Failure {
     /// Print one line, and choose the exit status.
+    #[expect(clippy::print_stderr, reason = "no reason holds a value of a client")]
     fn report(self) -> ExitCode {
         let (status, line) = match self {
             Self::Fault(reason) => (1, reason),
@@ -73,6 +74,7 @@ impl Failure {
 fn main() -> ExitCode {
     let Options { ephemeral: _ } = Options::parse();
     // The message of a panic can hold a value, so the log gets only the place.
+    #[expect(clippy::print_stderr, reason = "a place in the code holds no secret")]
     panic::set_hook(Box::new(|panic| {
         let place = panic.location().map(ToString::to_string);
         eprintln!(

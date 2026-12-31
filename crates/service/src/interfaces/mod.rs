@@ -9,13 +9,17 @@ mod prompt;
 mod service;
 mod session;
 
+use std::mem;
 use std::sync::Arc;
 
 use operculum_transport::Transport;
+use serde::{Deserialize, Serialize};
 use zbus::fdo::DBusProxy;
 use zbus::message::Header;
 use zbus::names::{BusName, UniqueName};
+use zbus::wire::Type;
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant};
+use zeroize::Zeroize;
 
 pub use collection::Collection;
 pub use item::Item;
@@ -29,8 +33,25 @@ use crate::keyring::{Attributes, Secret};
 use crate::owner::Owner;
 use crate::path;
 
-/// The `Secret` struct of the draft: the session, the parameters, the value and the type.
-pub type WireSecret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
+/// The `Secret` struct of the draft. The memory loses its value when the struct goes. It has
+/// no `Debug`, because the algorithm `plain` hides nothing.
+#[derive(Serialize, Deserialize, Type)]
+pub struct WireSecret {
+    /// The session that encodes the secret.
+    pub session: OwnedObjectPath,
+    /// The parameters of the algorithm for this secret, such as the IV.
+    pub parameters: Vec<u8>,
+    /// The secret, encrypted unless the algorithm is `plain`.
+    pub value: Vec<u8>,
+    /// The type of the content, such as `text/plain`.
+    pub content_type: String,
+}
+
+impl Drop for WireSecret {
+    fn drop(&mut self) {
+        self.value.zeroize();
+    }
+}
 
 /// What each interface works with.
 #[derive(Clone)]
@@ -56,13 +77,12 @@ impl Context {
     }
 
     /// Decode a secret that `client` sent.
-    fn open(&self, client: &UniqueName<'_>, secret: WireSecret) -> Result<Secret, Error> {
-        let (session, parameters, value, content_type) = secret;
-        let session = self.session(client, &session)?;
+    fn open(&self, client: &UniqueName<'_>, mut secret: WireSecret) -> Result<Secret, Error> {
+        let session = self.session(client, &secret.session)?;
 
         Ok(Secret {
-            value: session.open(&parameters, value)?,
-            content_type,
+            value: session.open(&secret.parameters, mem::take(&mut secret.value))?,
+            content_type: mem::take(&mut secret.content_type),
         })
     }
 
@@ -87,14 +107,14 @@ fn seal(
     session: OwnedObjectPath,
     secret: Secret,
 ) -> Result<WireSecret, Error> {
-    let sealed = transport.seal(&secret.value)?;
+    let mut sealed = transport.seal(&secret.value)?;
 
-    Ok((
+    Ok(WireSecret {
         session,
-        sealed.parameters,
-        sealed.value,
-        secret.content_type,
-    ))
+        parameters: sealed.parameters,
+        value: mem::take(&mut sealed.value),
+        content_type: secret.content_type,
+    })
 }
 
 /// The client that sent a call. The bus writes this field, so no client can take the name of another.

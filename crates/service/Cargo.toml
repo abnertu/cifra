@@ -12,8 +12,10 @@ async-trait.workspace = true
 futures-util.workspace = true
 operculum-crypto.workspace = true
 operculum-transport.workspace = true
+serde.workspace = true
 tokio.workspace = true
 zbus.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 zbus = { workspace = true, features = ["p2p"] }
