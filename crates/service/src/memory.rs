@@ -12,7 +12,8 @@ use crate::keyring::{
 /// The collection that has the alias `default`.
 const LOGIN: &str = "login";
 
-/// The collection for the items of one login session.
+/// The collection for the items of one login session. It has the alias `session`, which
+/// libsecret uses.
 const SESSION: &str = "session";
 
 /// A keyring without a file. It starts open, and its end loses each item.
@@ -109,7 +110,11 @@ impl Keyring for MemoryKeyring {
     }
 
     fn alias(&self, alias: &str) -> Option<String> {
-        (alias == "default").then(|| LOGIN.to_owned())
+        match alias {
+            "default" => Some(LOGIN.to_owned()),
+            "session" => Some(SESSION.to_owned()),
+            _ => None,
+        }
     }
 
     fn collection(&self, name: &str) -> Result<CollectionInfo, Refusal> {

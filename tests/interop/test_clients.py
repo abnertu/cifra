@@ -5,7 +5,7 @@ import time
 import unittest
 
 import secretstorage
-from harness import LOGIN, DaemonTest
+from harness import LOGIN, ROOT, SESSION, DaemonTest
 
 
 def run(*command: str, given: str = "", status: int = 0) -> str:
@@ -28,6 +28,15 @@ class ClientsTest(DaemonTest):
 
         run("secret-tool", "clear", "app", "interop")
         run("secret-tool", "lookup", "app", "interop", status=1)
+
+    def test_secret_tool_in_the_session_collection(self) -> None:
+        # The path that libsecret makes of its constant `SECRET_COLLECTION_SESSION`.
+        store = ("secret-tool", "store", "--label=probe", f"--collection={ROOT}/aliases/session")
+        run(*store, "app", "session", given="synthetic-session")
+
+        self.assertEqual(run("secret-tool", "lookup", "app", "session"), "synthetic-session")
+        _signature, items = self.client.get(SESSION, "Collection", "Items")
+        self.assertEqual(len(items), 1)
 
     def test_git_credential(self) -> None:
         git = ("git", "-c", "credential.helper=", "-c", "credential.helper=libsecret")

@@ -286,7 +286,7 @@ Return the collection with the alias, or `/` when no collection has it.
 
 ### Service.SetAlias
 
-Always answer `NotSupported`. The alias `default` belongs to the collection `login`.
+Always answer `NotSupported`. The alias `default` belongs to the collection `login`, and the alias `session` to the collection `session`.
 
 | Argument     | Type | Direction |
 | ------------ | ---- | --------- |

@@ -217,7 +217,8 @@ impl Service {
         Ok(collection.map_or_else(path::none, |name| path::child(path::COLLECTIONS, &name)))
     }
 
-    /// Always answer `NotSupported`. The alias `default` belongs to the collection `login`.
+    /// Always answer `NotSupported`. The alias `default` belongs to the collection `login`, and
+    /// the alias `session` to the collection `session`.
     #[expect(clippy::unused_self, reason = "zbus calls each method on its object")]
     fn set_alias(&self, name: &str, collection: ObjectPath<'_>) -> Result<(), Error> {
         let _ = (name, collection);
