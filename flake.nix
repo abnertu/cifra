@@ -264,7 +264,7 @@
           # `syscall-order` hold the order of the syncs.
           kill-loop = durableTest "kill-loop" ''
             timeout 180 python -B ${testSource}/scripts/soak.py run --root "$TMPDIR" --seconds 60 \
-              --least-rounds 45 --least-torn 5
+              --least-rounds 64 --least-torn 5
           '';
 
           # The model of the store tests has no real file system, and this check runs one.
