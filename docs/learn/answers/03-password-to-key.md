@@ -38,7 +38,7 @@ The other side of this: an old copy of `keys` with the old password still gives 
 
 No slot opens. The reader cannot know why, because a wrong password and a changed slot look the same.
 
-One case could be told apart: the slot opens, but the MAC of the file is wrong. The program gives the same answer there too. Two different answers would let an attacker test two passwords with one forged file.
+One case could be told apart: the slot opens, but the MAC of the file is wrong. The program gives the same answer there too. [Chapter 4](../04-sealed-records.md#one-answer-for-two-faults) shows what another answer would give an attacker.
 
 ## 6. What if the file asks for a cheap hash?
 

@@ -5,6 +5,7 @@ These chapters explain the subject of the daemon to a programmer who is new to D
 1. [D-Bus and the objects of the Secret Service](01-dbus-and-objects.md)
 2. [What the session encryption protects, and what it cannot](02-session-encryption.md)
 3. [From a password to a key: Argon2id and why memory matters](03-password-to-key.md)
+4. [Sealing a record: AEAD, nonces and a key hierarchy](04-sealed-records.md)
 
 ## Run the exercises
 
