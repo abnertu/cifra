@@ -1,6 +1,6 @@
 # Store format, version 1
 
-This document defines each byte of the store. Two readers follow it: the crate `store` in Rust, and `tests/interop/store_reader.py` in Python, which was written from this document alone.
+This document defines each byte of the store. Two readers follow it: the crate `store` in Rust, and [`tests/interop/store_reader.py`](../tests/interop/store_reader.py) in Python, which was written from this document alone.
 
 The store is a directory with these files:
 
@@ -13,7 +13,7 @@ The section [Sources](#sources) names the document behind each primitive and num
 
 ## Words
 
-- **Password**: the bytes that the user types, 1 to 1024 of them. A program uses them as they are. It trims nothing, changes no Unicode form and adds no end byte.
+- **Password**: the bytes that the user types, 1 to 1024 of them. A program uses them as they are. It trims nothing, changes no Unicode form and adds no end byte. A reader refuses a password of another length with `password`, and computes no hash for it.
 - **KEK**: the key-encryption key. Argon2id makes it from a password and a salt. It opens one slot.
 - **Slot**: the master key, sealed with one KEK. A key file has 1 to 8 slots.
 - **MK**: the master key, 32 random bytes that are made once for a store. Its only use is to give the subkeys.
@@ -213,6 +213,7 @@ A reader refuses a file with one of these reasons:
 | Reason | Fault |
 | --- | --- |
 | `length` | A symbolic link, or not a regular file. Shorter than 74 bytes. Longer than the cap: 24,579 bytes for a key file, 64 MiB for a collection file. Bytes that do not fit a count or a size. A part length that is not 16 plus a multiple of 64. |
+| `unreadable` | The system refuses to open or read the file with `EACCES`, `EIO`, `EUCLEAN` or `EBADMSG`. |
 | `magic` | Another magic |
 | `version` | A version that is not 1 |
 | `checksum` | Another checksum |
@@ -220,7 +221,7 @@ A reader refuses a file with one of these reasons:
 | `cost` | Passes or memory of a slot outside their range |
 | `order` | An item ID that is 0, that is not above the ID before it, or that is not below the next item ID. A hash that is not above the hash before it. |
 | `text` | A collection name with another character. A collection label that is not text. |
-| `foreign` | A store ID that is not that of the key file. A name that is not that of the file. |
+| `foreign` | A store ID that is not that of the key file. A name that is not that of the file. A file `<name>.collection` whose `<name>` cannot be the name of a collection. |
 | `password` | No slot is open |
 | `mac` | Another MAC of a collection file |
 | `sealed` | A part that does not open, has another padding, or has a plain text that breaks a rule or a limit |
@@ -230,12 +231,19 @@ The **checks without a key** are all but `password`, `mac`, `sealed` and `index`
 
 Four rules fix the order of the checks:
 
-1. **The magic and the version first.** Read the first 10 bytes. Check the magic and then the version, before each size and each other field. Only three faults come before: a symbolic link, a file that is not regular, and a file shorter than 10 bytes.
-2. **No key before the checks without a key.** Compute no password hash and no subkey before each of them passed.
+1. **The magic and the version first.** Read the first 10 bytes. Check the magic and then the version, before each size and each other field. Only these faults come before: a `<name>` that cannot be the name of a collection, `unreadable`, a symbolic link, a file that is not regular, and a file shorter than 10 bytes.
+2. **No key before the checks without a key.** Compute no password hash of a key file before that file passed each of them. Compute no subkey of a collection file before that file passed each of them.
 3. **The MAC before any part.** Open no part of a collection file before its MAC is equal.
 4. **A missing resource is never `password`.** The password hash can fail because the system gives no memory. That is an error of its own, `resources`, and no refusal.
 
-A reader does the other checks in any order. A file with several faults gets the reason of any one of them.
+Each other error of the system, such as a lack of file descriptors, ends the read and is no refusal. A reader that took it for a broken `keys` could use an old copy.
+
+A reader does the other checks in any order, with two exceptions:
+
+- It checks that a file has 74 bytes or more before it checks the checksum.
+- It checks the length and the characters of a collection name before it compares the name with the file name.
+
+A file with several other faults gets the reason of any one of them.
 
 A reader compares each count and size with the bytes that are left before it uses them. It reserves no memory for a count alone.
 
@@ -274,9 +282,12 @@ A reader uses one file for the whole unlock. It never tries `keys.copy` after `p
 
 The state of the file that the reader did not use is one of these: `same`, `differs`, `missing` or `refused` with its reason. `same` means equal bytes.
 
-A repair writes the bytes of the used file over the other one. It runs only after an unlock, because the MAC then authenticates the bytes. It keeps the generation.
+A repair writes the bytes of the used file over the other one. It runs only after an unlock, because the MAC then authenticates the bytes. It keeps the generation. When both files have the same bytes, it only syncs the directory.
 
-No write and no repair of the key file runs while `keys` or `keys.copy` is refused with `version`.
+No write and no repair of the key file runs in these two states:
+
+- `keys` or `keys.copy` is refused with `version`.
+- `keys` is refused with `unreadable`. The error can pass, and `keys.copy` can be older. A person who moves `keys` away gets the repair for a missing file.
 
 One decayed byte in the version field of `keys` also stops the store. Compare the two files with `cmp`. If only that field differs, copy `keys.copy` over `keys` by hand.
 
@@ -294,9 +305,9 @@ One program at a time writes, and it replaces a whole file:
 8. For a key file, do steps 4 to 7 again with the same bytes for `keys.copy`.
 
 - A failure before step 6 leaves the old file.
-- A failure of step 7 is the error `not durable`. The new file is in place, and a power loss can bring the old one back.
-- A failure in step 8 is the error `copy stale`. `keys` is new, and `keys.copy` can still hold a slot that the change removed. A repair ends this state. A crash between the steps 6 and 8 leaves the same state.
-- The directory has mode 0700 and belongs to the user. A program refuses another mode for the group or for others, and another owner.
+- A failure of step 7 for a collection file or for a repair is the error `not durable`. The new file is in place, and a power loss can bring the old one back.
+- A failure of step 7 for `keys` ends the write before step 8. This and a failure in step 8 are the error `copy stale`. `keys` is new, and `keys.copy` can still hold a slot that the change removed. A repair ends this state. A crash between the steps 6 and 8 leaves the same state.
+- The directory has mode 0700 and belongs to the user. A reader and a writer refuse a directory that gives the group or others any access, or that has another owner. That is an error of its own, and no reason of the table in [Refusals](#refusals).
 - A reader takes no lock. A rename shows it the old file or the new one.
 
 ## Older files
@@ -312,7 +323,7 @@ An older, whole file of the same store is valid. Version 1 has no guard against 
 
 ## Example store
 
-The files are in `tests/vectors/v1/`. `tests/interop/store_vectors.py` builds them with fixed values in place of the random ones. The password is `synthetic`.
+The files are in [`tests/vectors/v1/`](../tests/vectors/v1/). [`tests/interop/store_vectors.py`](../tests/interop/store_vectors.py) builds them with fixed values in place of the random ones. The password is `synthetic`.
 
 ### Example key file
 
@@ -322,6 +333,22 @@ The file `keys` has these values and 195 bytes:
 - One slot: 3 passes, 64 MiB, salt `10..1f`, nonce `20..37`.
 
 SHA-256: `9129a76285933bb5fedbd344930657f221d473f6e1ac7d5a94d6ed25f6e41435`
+
+```text
+0000  89 4f 50 4b 0d 0a 1a 0a 01 00 a0 a1 a2 a3 a4 a5
+0010  a6 a7 a8 a9 aa ab ac ad ae af 03 00 00 00 00 00
+0020  00 00 01 03 00 00 00 40 00 00 00 10 11 12 13 14
+0030  15 16 17 18 19 1a 1b 1c 1d 1e 1f 20 21 22 23 24
+0040  25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 32 33 34
+0050  35 36 37 4a ef 65 76 bc 77 66 46 fe da 6f 80 d2
+0060  35 92 df 8c 75 b9 1c e1 be 1f d8 3c c8 70 e6 19
+0070  40 d4 2c 53 a7 f3 1c 64 6c b6 f2 f2 8d 02 12 d7
+0080  15 13 e2 ce 99 48 cb 56 ae c3 b5 d0 c6 59 be e6
+0090  d4 32 21 81 9b d9 62 fa 39 e1 4a f9 ab 93 75 9d
+00a0  15 9e 0a c2 fe a4 c7 12 a7 47 32 76 e3 4c 58 ec
+00b0  b7 eb bb 0a c9 5d 89 ad 66 c1 05 0f 40 9a cb 53
+00c0  a8 97 ec
+```
 
 ### Example collection file
 
@@ -354,15 +381,31 @@ The file `two-slots/keys` belongs to the same store. It has generation 4, the sa
 
 SHA-256: `1eed6c8872ddb51e5b69bb61b4f12c7c1d07b0bc89fec8b418a9fd67ce80e48f`
 
+### Example with bad passwords
+
+The file `bad-passwords/keys` belongs to the same store. It has generation 3, the same MK and 387 bytes. Its three slots have the cost, the salt and the nonce of the example, and these passwords:
+
+- Slot 1: the empty password.
+- Slot 2: 1025 bytes `n`.
+- Slot 3: `synthetic`.
+
+A reader refuses the first two with `password`, although a slot would open.
+
+SHA-256: `6a23fb5c3b8bb1192b2a82ccaf13e0f0904cfb127eaec763f4c307fdae13a5f7`
+
 ### Refused files
 
-The directory `refused` holds one file for each rule. The name is `<reason>--<fault>.keys` or `<reason>--<fault>.collection`. A reader reads each `.collection` file as `login.collection` beside the example key file, and opens each part. The password is `synthetic`.
+The directory [`refused`](../tests/vectors/v1/refused/) holds one file for each rule. The name is `<reason>--<fault>.keys` or `<reason>--<fault>.collection`. A reader reads each `.collection` file as `login.collection` beside the example key file, and opens each part. The password is `synthetic`.
 
 - Each file is the example with one fault. The three files with `version` and a second fault test the first order rule.
 - The checksum is computed again after the change, unless the row says otherwise.
 - "New MAC" means that the MAC is also computed again, with the MK of the example.
 - A part that a row changes is sealed again with its key, its nonce and its AD, unless the row says otherwise.
-- "Item 1" and "item 5" mean the items with those IDs.
+- "Item 1", "item 2" and "item 5" mean the items of the example with those IDs.
+- An offset starts at 0. Bit 0 is the bit with the value 1.
+- A part that moves to another item or place takes its nonce with it.
+- A text that is described only by its length is the letter `n`, repeated.
+- The hashes of an item are those of its changed attributes, unless the row says otherwise.
 
 | File | Fault | New MAC |
 | --- | --- | --- |
@@ -371,8 +414,8 @@ The directory `refused` holds one file for each rule. The name is `<reason>--<fa
 | `version--2.keys` | Version 2 | No |
 | `version--2-other-end.keys` | Version 2, and 40 bytes `ff` in place of the MAC and the checksum | No |
 | `version--2-short.keys` | The first 10 bytes of the example, with version 2 | No |
-| `version--2-long.keys` | Version 2, then bytes `ff` up to 24,580 bytes, one above the cap | No |
-| `checksum--one-bit.keys` | Bit 0 of byte 40 changed; checksum as it was | No |
+| `version--2-long.keys` | The first 10 bytes of the example, with version 2, and then bytes `ff`. It has 24,580 bytes, one above the cap. | No |
+| `checksum--one-bit.keys` | Bit 0 of the byte at offset 40 changed; checksum as it was | No |
 | `limit--no-slot.keys` | Slot count 0, no slot | No |
 | `limit--nine-slots.keys` | Nine copies of the slot | No |
 | `limit--generation-0.keys` | Generation 0 | No |
@@ -385,41 +428,42 @@ The directory `refused` holds one file for each rule. The name is `<reason>--<fa
 | `cost--passes-11.keys` | 11 passes; the sealed bytes of the example | No |
 | `password--generation.keys` | Generation 4, so the slot opens and the MAC fails | No |
 | `version--2.collection` | Version 2 | No |
-| `checksum--one-bit.collection` | Bit 0 of byte 100 changed; checksum as it was | No |
+| `checksum--one-bit.collection` | Bit 0 of the byte at offset 100 changed; checksum as it was | No |
 | `length--item-missing.collection` | Item count 4 | No |
-| `length--part-not-padded.collection` | Meta length of item 1 is 81, with one more byte | No |
+| `length--part-not-padded.collection` | Meta length of item 1 is 81, with one byte 0 after the sealed meta | No |
 | `limit--name-65.collection` | A name of 65 bytes | No |
-| `limit--hash-count-65.collection` | 65 hashes in item 1 | No |
+| `limit--hash-count-65.collection` | 65 hashes in item 1: 32 bytes `00`, 32 bytes `01` and so on to 32 bytes `40` | No |
 | `limit--generation-0.collection` | Generation 0 | No |
 | `limit--next-id-0.collection` | Next item ID 0 and no item | No |
 | `limit--next-id-max.collection` | Next item ID 2^64 - 1 | No |
 | `order--items.collection` | Items 2, 1, 5 | Yes |
 | `order--id-above-next.collection` | Next item ID 5 | Yes |
-| `order--id-0.collection` | The first item has the ID 0 | Yes |
-| `order--id-twice.collection` | Items 1, 2, 2 | Yes |
+| `order--id-0.collection` | The first item has the ID 0, and its parts are sealed with it | Yes |
+| `order--id-twice.collection` | Items 1, 2, 2; the third item is a copy of the second | Yes |
 | `order--hashes.collection` | The two hashes of item 1 exchanged | Yes |
-| `order--hash-twice.collection` | Item 1 holds its first hash two times | Yes |
+| `order--hash-twice.collection` | Item 1 holds its first hash two times, and not its second hash | Yes |
 | `text--name.collection` | The name `log-in` | Yes |
 | `text--label.collection` | The label `Log\xffn` | Yes |
 | `text--nul-in-label.collection` | The label `Log\x00n` | Yes |
 | `foreign--store.collection` | Store ID `b0..bf`, parts sealed with it | Yes |
 | `foreign--name.collection` | The name `other` in the file `login.collection` | Yes |
 | `mac--time.collection` | Modified of item 2 raised by 1 | No |
+| `mac--changed-part.collection` | Bit 0 of the first sealed byte of the meta of item 1 changed, so the part does not open either. The third order rule decides. | No |
 | `sealed--part-of-another-item.collection` | The sealed secret of item 5 in item 1 | Yes |
 | `sealed--parts-exchanged.collection` | Item 2 with meta and secret exchanged | Yes |
 | `sealed--padding-two-blocks.collection` | The secret of item 2 padded to 128 bytes | Yes |
 | `sealed--attributes-order.collection` | The attributes of item 1 in the order `number`, `application` | Yes |
 | `sealed--byte-left.collection` | One byte 0 after the secret plain of item 1 | Yes |
 | `sealed--nul-in-label.collection` | The label `a\x00b` in item 1 | Yes |
-| `sealed--attribute-twice.collection` | Item 1 has `number`=`one` two times, and its two distinct hashes, so that the index has no fault of its own | Yes |
+| `sealed--attribute-twice.collection` | Item 1 has the attributes `application`, `number`, `number`, the last two equal. It keeps its two stored hashes, so a reader that puts the attributes into a map finds no fault. | Yes |
 | `sealed--label-1025.collection` | A label of 1025 bytes in item 1 | Yes |
-| `sealed--name-257.collection` | An attribute name of 257 bytes in item 1, with its hash | Yes |
-| `sealed--value-4097.collection` | An attribute value of 4097 bytes in item 1, with its hash | Yes |
-| `sealed--attributes-65.collection` | 65 attributes in item 1, and 64 of their hashes | Yes |
+| `sealed--name-257.collection` | The name of 257 bytes in place of the name `number` in item 1 | Yes |
+| `sealed--value-4097.collection` | The value of 4097 bytes in place of `one` in item 1 | Yes |
+| `sealed--attributes-65.collection` | The 65 attributes `n00` to `n64` in item 1, in place of its own, each with an empty value. The hash of `n64` is left out. | Yes |
 | `sealed--content-type.collection` | The content type `\xff` in item 1 | Yes |
 | `index--other-pair.collection` | Item 1 holds the hash of `number`=`two` in place of `number`=`one` | Yes |
 
-A value of 1,048,577 bytes in item 1 is refused with `sealed`. Its part length is inside the range of an item, so only the decoder finds the fault. The tests build this file when they run.
+A value of 1,048,577 bytes 0 in item 1 is refused with `sealed`. Its part length is inside the range of an item, so only the decoder finds the fault. The tests build this file when they run.
 
 ## Sources
 

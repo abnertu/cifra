@@ -38,8 +38,10 @@
       interopPython =
         pkgs:
         pkgs.python3.withPackages (python: [
+          python.argon2-cffi
           python.cryptography
           python.jeepney
+          python.pycryptodome
           python.secretstorage
         ]);
 
@@ -159,6 +161,17 @@
           conformance = interop "conformance";
           # The race needs a second core, and the builders of Nix have it.
           first-call = interop "first-call";
+
+          # The second reader of the store format. It needs the document, the vectors and no daemon.
+          store-format =
+            pkgs.runCommand "operculum-store-format"
+              {
+                nativeBuildInputs = interopTools pkgs;
+              }
+              ''
+                python -B ${self}/tests/interop/test_store.py --verbose
+                touch "$out"
+              '';
 
           # The committed references are those of the daemon.
           docs-reference =
