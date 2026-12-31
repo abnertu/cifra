@@ -265,8 +265,12 @@ class DaemonTest(unittest.TestCase):
         config.write_text(BUS.replace(ANY_SOCKET, f"unix:path={socket}"))
         bus_log = socket.with_suffix(".log")
         with bus_log.open("w") as log:
+            # A killed test cleans up nothing, so the kernel ends the bus with it.
             bus = subprocess.Popen(
-                ["dbus-daemon", f"--config-file={config}", "--nofork", "--print-address"],
+                [
+                    *("setpriv", "--pdeathsig", "KILL"),
+                    *("dbus-daemon", f"--config-file={config}", "--nofork", "--print-address"),
+                ],
                 stdout=subprocess.PIPE,
                 stderr=log,
                 text=True,

@@ -308,8 +308,9 @@ mod tests {
                 ),
             )
             .unwrap();
-            let daemon = Command::new("dbus-daemon")
-                .arg("--nofork")
+            // A killed test drops nothing, so the kernel ends the bus with it.
+            let daemon = Command::new("setpriv")
+                .args(["--pdeathsig", "KILL", "dbus-daemon", "--nofork"])
                 .arg(format!("--config-file={}", config.display()))
                 .stdout(Stdio::null())
                 .spawn()
@@ -329,10 +330,14 @@ mod tests {
         async fn connect(&self) -> Connection {
             let address = format!("unix:path={}", self.directory.join("bus").display());
 
-            Builder::address(address.as_str())
+            let connection = Builder::address(address.as_str())
                 .method_timeout(Duration::from_secs(10))
-                .build()
+                .build();
+
+            // The limit of the calls does not hold for the first one, which `build` makes.
+            tokio::time::timeout(Duration::from_secs(10), connection)
                 .await
+                .expect("the bus gave no answer")
                 .unwrap()
         }
     }
