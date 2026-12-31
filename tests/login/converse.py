@@ -32,15 +32,20 @@ def main() -> None:
 
     answers = [answer.encode() + b"\n" for answer in request["answers"]]
     output, seen, prompts = b"", 0, 0
+    ended = None
     while True:
         try:
             part = os.read(terminal, 4096)
         except OSError:
-            # Linux reports the end of the other side as an error.
-            break
+            # Nobody has the other side open. `login` closes it for a moment, and opens it again.
+            if ended is not None:
+                break
 
-        if not part:
-            break
+            time.sleep(0.01)
+            number, result = os.waitpid(process, os.WNOHANG)
+            ended = result if number else None
+
+            continue
 
         output += part
         if PROMPT.search(output[seen:]):
@@ -49,9 +54,8 @@ def main() -> None:
             time.sleep(PAUSE)
             os.write(terminal, answers.pop(0) if answers else b"\x04")
 
-    status = os.waitstatus_to_exitcode(os.waitpid(process, 0)[1])
     result = {
-        "status": status,
+        "status": os.waitstatus_to_exitcode(ended),
         "output": output.decode(errors="replace"),
         "prompts": prompts,
         "seconds": time.monotonic() - start,

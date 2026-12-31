@@ -1,4 +1,4 @@
-"""What the subtests in a virtual machine share. It runs in the test driver."""
+"""What the subtests in a machine share. It runs in the NixOS test driver, or in `arch.py`."""
 
 import base64
 import json
@@ -51,6 +51,10 @@ class Result:
 class Vm:
     """The machine, with the commands of the user alice."""
 
+    path = PATH
+    # The primary group of alice.
+    group = 100
+
     def __init__(self, machine: Machine, tools: dict[str, str]) -> None:
         self.machine = machine
         self.tools = tools
@@ -62,6 +66,22 @@ class Vm:
         with self.machine.nested(f"subtest: {name}"):
             yield
 
+    def log_in(self) -> None:
+        """Log in on the first terminal, as a person does."""
+        self.machine.wait_for_unit("getty@tty1.service")
+        self.machine.wait_until_tty_matches("1", "login: ")
+        self.succeed(f"test ! -e {RUNTIME}")
+        self.machine.send_chars("alice\n")
+        self.machine.wait_until_tty_matches("1", "Password: ")
+        self.machine.send_chars(f"{self.password}\n")
+        self.machine.wait_until_succeeds(f"test -S {SOCKET}", timeout=60)
+
+    def start_again(self) -> None:
+        """End everything that runs for alice, and begin with a new login."""
+        self.machine.shutdown()
+        self.machine.start()
+        self.log_in()
+
     def succeed(self, script: str) -> str:
         """Run a script as root."""
         return self.machine.succeed(textwrap.dedent(script)).strip()
@@ -72,9 +92,9 @@ class Vm:
             f"XDG_RUNTIME_DIR={RUNTIME}",
             f"DBUS_SESSION_BUS_ADDRESS=unix:path={RUNTIME}/bus",
             "HOME=/home/alice",
-            f"PATH={PATH}",
+            f"PATH={self.path}",
         ]
-        user = f"setpriv --reuid={ALICE} --regid=100 --clear-groups"
+        user = f"setpriv --reuid={ALICE} --regid={self.group} --clear-groups"
 
         return f"cd / && {user} env -i {shlex.join([*environment, *command])}"
 
@@ -113,8 +133,8 @@ class Vm:
             "command": command,
             "answers": answers,
             "user": user,
-            "group": 100 if user else 0,
-            "environment": {"PATH": PATH, "TERM": "dumb"},
+            "group": self.group if user else 0,
+            "environment": {"PATH": self.path, "TERM": "dumb"},
         }
         given = base64.b64encode(json.dumps(request).encode()).decode()
         program = f"{self.tools['python']} {self.tools['tests']}/converse.py {given}"

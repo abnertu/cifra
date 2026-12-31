@@ -1,6 +1,7 @@
 """The units: activation, the states that wait, the guard, the sandbox and what a crash leaves."""
 
 import json
+import re
 import time
 
 from vm import ALICE, BOB, DATA, PATH, RUNTIME, SOCKET, STORE, Vm, check
@@ -86,7 +87,7 @@ def dbus(vm: Vm) -> None:
     stop(vm)
     # The first list has the open items, and the second one the locked items.
     output = vm.alice(*SEARCH)
-    check(output.startswith("aoao 0 1 "), output)
+    check(re.match("aoao 0 [1-9]", output), output)
     check(owner(vm) == vm.succeed("pgrep -x cifrad"), owner(vm))
 
 

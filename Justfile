@@ -11,7 +11,7 @@ check:
 # Format each file and apply the safe lint fixes. Run it in `nix develop`, or run `nix fmt`.
 fmt:
     cargo fmt --all
-    python3 scripts/blank-lines.py --fix docs/learn/examples scripts/lab.py scripts/reference.py scripts/soak.py tests
+    python3 scripts/blank-lines.py --fix docs/learn/examples scripts/arch_pin.py scripts/lab.py scripts/reference.py scripts/soak.py tests
     ruff check --fix --exit-zero .
     ruff format .
     nixfmt flake.nix nix/*.nix
@@ -40,6 +40,11 @@ interop name *options:
         TEST_CIFRA="{{ justfile_directory() }}/target/debug/cifra" \
         TEST_SYNTHETIC="{{ justfile_directory() }}/target/debug/examples/synthetic" \
         python3 -B tests/interop/test_{{ name }}.py {{ options }}
+
+# Run the login subtests in a disposable Arch Linux container. It needs rootless podman, and the network for the first run. Run it in `nix develop`.
+arch-login:
+    tools=$(nix build --no-update-lock-file --no-link --print-out-paths .#arch-tools) && \
+        python3 -B tests/login/arch.py "$tools"
 
 # Kill the daemon in a write loop and compare its store with a ledger, such as `just soak ~/.cache/soak --seconds 600`. The root must exist. Run it in `nix develop`.
 soak root *options:

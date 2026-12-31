@@ -1,10 +1,10 @@
 """The lock screen opens the keyring, and `passwd` keeps it in step."""
 
-from vm import DATA, RUNTIME, SOCKET, STORE, Vm, check
+from vm import DATA, RUNTIME, STORE, Vm, check
 
 
 def run(vm: Vm) -> None:
-    log_in(vm)
+    vm.log_in()
     with vm.subtest("unlock: the lock makes and opens the keyring"):
         unlock(vm)
 
@@ -19,17 +19,6 @@ def run(vm: Vm) -> None:
 
     with vm.subtest("stale_password: nobody knows the old password"):
         unknown_password(vm)
-
-
-def log_in(vm: Vm) -> None:
-    """Log in on the first terminal, as a person does."""
-    vm.machine.wait_for_unit("getty@tty1.service")
-    vm.machine.wait_until_tty_matches("1", "login: ")
-    vm.succeed("test ! -e /run/user/1000")
-    vm.machine.send_chars("alice\n")
-    vm.machine.wait_until_tty_matches("1", "Password: ")
-    vm.machine.send_chars(f"{vm.password}\n")
-    vm.machine.wait_until_succeeds(f"test -S {SOCKET}", timeout=60)
 
 
 def store_item(vm: Vm, number: int) -> None:
@@ -83,9 +72,7 @@ def passwd(vm: Vm) -> None:
     old = vm.password
     check(change(vm, "alice-Synthetic-2") == [])
     store_item(vm, 2)
-    vm.machine.shutdown()
-    vm.machine.start()
-    log_in(vm)
+    vm.start_again()
     check(vm.pam("lock", vm.password).status == 0)
     check_item(vm, 1)
     check_item(vm, 2)

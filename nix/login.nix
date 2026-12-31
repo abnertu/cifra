@@ -83,7 +83,22 @@ let
     };
 in
 {
-  login-root = check "login-root" {
+  # What `just arch-login` takes from Nix. The loader of Arch gives `pamtester` the PAM of Arch.
+  archTools = pkgs.writeText "cifra-arch-tools.json" (
+    builtins.toJSON (
+      # A build of the default package runs its tests, and no subtest in the container needs it.
+      removeAttrs tools [ "default" ]
+      // {
+        fixture = "${fixture}";
+        pamtester = "${pkgs.writeScript "pamtester" ''
+          #!/bin/sh
+          exec /usr/lib/ld-linux-x86-64.so.2 --library-path /usr/lib ${tools.pamtester} "$@"
+        ''}";
+      }
+    )
+  );
+
+  checks.login-root = check "login-root" {
     users.users.alice.linger = true;
     security.pam.services = {
       # The helper is in the stack of `su` by mistake. The other two rules let the stack reach it.
@@ -114,11 +129,11 @@ in
   };
 
   # A person logs in on a terminal here, so the user manager starts with the login.
-  login-unlock = check "login-unlock" { };
+  checks.login-unlock = check "login-unlock" { };
 
-  login-units = check "login-units" { users.users.alice.linger = true; };
+  checks.login-units = check "login-units" { users.users.alice.linger = true; };
 
-  login-faults = check "login-faults" {
+  checks.login-faults = check "login-faults" {
     users.users.alice = {
       linger = true;
       extraGroups = [ "wheel" ];

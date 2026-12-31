@@ -6,6 +6,7 @@
 - `just advisories` compares the dependencies with the known faults of RustSec. A workflow runs it each day.
 - `just interop NAME` runs one file of `tests/interop/` against a debug build.
 - `just soak ROOT` kills the daemon in a write loop below the directory `ROOT`.
+- `just arch-login` runs the login subtests in an Arch Linux container.
 - `just lab` opens a shell for the exercises of [`docs/learn/`](learn/). `just lab --check` runs each exercise.
 - `just fuzz TARGET` runs one target of `fuzz/fuzz_targets/` until a finding. `just check` runs each target for 60 seconds.
 - `just docs` generates `docs/reference/` from the daemon.
@@ -52,6 +53,14 @@ The checks with a name that starts with `login` boot a NixOS machine with the pa
 - A machine takes 1 GB of memory. Use `nix build --max-jobs 2` for these checks when little memory is free.
 - `nix build --print-build-logs .#checks.x86_64-linux.login-root` runs one check, and the log names each subtest.
 
+## The check on Arch Linux
+
+`just arch-login` runs the subtests of `login-unlock` and `login-faults`, and the subtest `dbus`, in a rootless podman container. It has the systemd, the PAM and the D-Bus daemon of Arch Linux, and gnome-keyring is installed.
+
+- The container has no network, reads the Nix store of the host, and goes away at the end. The image `localhost/cifra-arch-login` stays, so only the first run downloads packages.
+- A new user manager is in the place of a restart, because a container cannot start the machine again.
+- `checks/arch.json` locks the image and the date of the packages. Run `python3 scripts/arch_pin.py update` in each commit that changes `flake.lock`. The workflow `Check Advisories` fails when the date is older than 60 days.
+
 ## CI
 
-The workflow `Validate` runs the flake checks for `x86_64-linux`. No runner checks `aarch64-linux`.
+The workflow `Validate` runs the flake checks and `just arch-login` for `x86_64-linux`. No runner checks `aarch64-linux`.

@@ -110,6 +110,9 @@
         # The programs without the guard, with their units. Never install it outside of a test machine.
         fixture = import ./nix/fixture.nix { inherit pkgs cifra; };
 
+        # The paths that `just arch-login` gives to its container.
+        arch-tools = (import ./nix/login.nix { inherit pkgs cifra fixture; }).archTools;
+
         # The example program that fills a store for the interop tests. It is no part of the package.
         synthetic = cifra.overrideAttrs {
           pname = "cifra-synthetic";
@@ -165,7 +168,7 @@
                 touch "$out"
               '';
         in
-        import ./nix/login.nix { inherit pkgs cifra fixture; }
+        (import ./nix/login.nix { inherit pkgs cifra fixture; }).checks
         // {
           # The build runs the unit tests.
           package = cifra;
@@ -319,7 +322,7 @@
           source-format = sourceCheck "source-format" "A file is not formatted. Run `just fmt`." ''
             cargo fmt --all --check
             ruff format --no-cache --check .
-            python scripts/blank-lines.py docs/learn/examples scripts/lab.py scripts/reference.py scripts/soak.py tests
+            python scripts/blank-lines.py docs/learn/examples scripts/arch_pin.py scripts/lab.py scripts/reference.py scripts/soak.py tests
             nixfmt --check flake.nix nix/*.nix
             rumdl fmt --no-cache --check .
             yamlfmt -lint .github .yamlfmt .yamllint.yml
