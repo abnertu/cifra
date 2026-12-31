@@ -6,6 +6,7 @@ These chapters explain the subject of the daemon to a programmer who is new to D
 2. [What the session encryption protects, and what it cannot](02-session-encryption.md)
 3. [From a password to a key: Argon2id and why memory matters](03-password-to-key.md)
 4. [Sealing a record: AEAD, nonces and a key hierarchy](04-sealed-records.md)
+5. [Writing a file that survives a crash](05-surviving-a-crash.md)
 
 ## Run the exercises
 
