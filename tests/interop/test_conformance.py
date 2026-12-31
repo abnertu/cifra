@@ -28,6 +28,7 @@ from jeepney.bus_messages import message_bus
 
 PROPERTIES = "org.freedesktop.DBus.Properties"
 INVALID_ARGS = "org.freedesktop.DBus.Error.InvalidArgs"
+LIMITS_EXCEEDED = "org.freedesktop.DBus.Error.LimitsExceeded"
 # The draft names no error for a session or a prompt that ended.
 GONE = (
     NO_SESSION,
@@ -326,6 +327,17 @@ class SessionTest(DaemonTest):
             self.client.item(item, "GetSecret", "o", session.path)
 
         self.assertEqual(self.client.read(own, item), b"synthetic")
+
+    def test_a_client_has_a_limit_of_sessions(self) -> None:
+        # A script with `secretstorage` opens one session for each item that it reads.
+        sessions = [self.client.open_session() for _ in range(4096)]
+
+        with self.refused(LIMITS_EXCEEDED):
+            self.client.open_session()
+
+        self.connect().open_session()
+        self.client.call(sessions[0].path, f"{SECRET}.Session", "Close")
+        self.client.open_session()
 
     def test_dh_round_trip(self) -> None:
         session, _shared = self.client.open_dh_session()

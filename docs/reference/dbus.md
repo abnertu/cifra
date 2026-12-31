@@ -207,6 +207,8 @@ Open a session, which encodes the secrets on the bus. It ends with its client.
 
 The algorithm `plain` takes and returns an empty string. The algorithm `dh-ietf1024-sha256-aes128-cbc-pkcs7` takes and returns a public key as bytes.
 
+A client can have 4096 open sessions. A further one gets `LimitsExceeded`.
+
 | Argument    | Type | Direction |
 | ----------- | ---- | --------- |
 | `algorithm` | `s`  | in        |
@@ -241,7 +243,7 @@ Find the items of all collections that have each of the attributes.
 
 Return the objects that are open. A prompt covers the others.
 
-The answer leaves out a path without an object.
+The answer leaves out a path without an object. A client can have 4096 open prompts, and a further one gets `LimitsExceeded`.
 
 | Argument   | Type | Direction |
 | ---------- | ---- | --------- |

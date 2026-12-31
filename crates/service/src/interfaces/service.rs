@@ -20,6 +20,8 @@ impl Service {
     ///
     /// The algorithm `plain` takes and returns an empty string. The algorithm
     /// `dh-ietf1024-sha256-aes128-cbc-pkcs7` takes and returns a public key as bytes.
+    ///
+    /// A client can have 4096 open sessions. A further one gets `LimitsExceeded`.
     #[zbus(out_args("output", "result"))]
     async fn open_session(
         &self,
@@ -41,7 +43,7 @@ impl Service {
         };
 
         let output = output.try_into_owned()?;
-        let session = self.0.clients.sessions.add(client, transport.into());
+        let session = self.0.clients.sessions.add(client, transport.into())?;
         self.0.forget_if_gone(client).await?;
 
         Ok((output, path::child(path::SESSIONS, &session)))
@@ -108,7 +110,8 @@ impl Service {
 
     /// Return the objects that are open. A prompt covers the others.
     ///
-    /// The answer leaves out a path without an object.
+    /// The answer leaves out a path without an object. A client can have 4096 open prompts, and a
+    /// further one gets `LimitsExceeded`.
     #[zbus(out_args("unlocked", "prompt"))]
     async fn unlock(
         &self,
@@ -135,7 +138,7 @@ impl Service {
             return Ok((unlocked, path::none()));
         }
 
-        let prompt = self.0.clients.prompts.add(client, ());
+        let prompt = self.0.clients.prompts.add(client, ())?;
         self.0.forget_if_gone(client).await?;
 
         Ok((unlocked, path::child(path::PROMPTS, &prompt)))

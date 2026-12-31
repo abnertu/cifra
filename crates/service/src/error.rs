@@ -31,6 +31,11 @@ impl Error {
         fdo::Error::NotSupported(format!("{what} is not supported")).into()
     }
 
+    /// The client uses more of the daemon than one client can.
+    pub fn limit(reason: &str) -> Self {
+        fdo::Error::LimitsExceeded(reason.to_owned()).into()
+    }
+
     /// The daemon has a fault.
     pub fn fault(reason: &str) -> Self {
         fdo::Error::Failed(reason.to_owned()).into()

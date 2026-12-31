@@ -4,7 +4,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use operculum_transport::Transport;
-use zbus::names::{OwnedUniqueName, UniqueName};
+use zbus::names::UniqueName;
+
+use crate::error::Error;
+
+/// The number of entries that one client can have in one table.
+///
+/// `secret-tool`, Git and Chromium open one session. A script with `secretstorage` opens one
+/// for each item that it reads from a search, and closes none. So the limit is above the
+/// number of items in a large keyring. This many entries take about 1 MiB.
+const LIMIT: usize = 4096;
 
 /// The open sessions and prompts of all clients.
 ///
@@ -32,53 +41,57 @@ pub struct Table<T>(Mutex<Entries<T>>);
 struct Entries<T> {
     /// The number of entries that the table ever had. No name comes back.
     added: u64,
-    by_name: HashMap<String, (OwnedUniqueName, T)>,
+    /// The entries of each client, by their names.
+    by_client: HashMap<String, HashMap<String, T>>,
 }
 
 impl<T> Default for Table<T> {
     fn default() -> Self {
         Self(Mutex::new(Entries {
             added: 0,
-            by_name: HashMap::new(),
+            by_client: HashMap::new(),
         }))
     }
 }
 
 impl<T: Clone> Table<T> {
-    /// Add an entry of `client`, and return its name.
-    pub fn add(&self, client: &UniqueName<'_>, value: T) -> String {
+    /// Add an entry of `client`, and return its name. A client at its limit gets an error.
+    pub fn add(&self, client: &UniqueName<'_>, value: T) -> Result<String, Error> {
         let mut entries = self.entries();
-        entries.added += 1;
-        let name = entries.added.to_string();
-        entries
-            .by_name
-            .insert(name.clone(), (client.to_owned().into(), value));
+        let Entries { added, by_client } = &mut *entries;
+        let own = by_client.entry(client.to_string()).or_default();
+        if own.len() >= LIMIT {
+            return Err(Error::limit(
+                "the client has too many open sessions or prompts",
+            ));
+        }
 
-        name
+        *added += 1;
+        let name = added.to_string();
+        own.insert(name.clone(), value);
+
+        Ok(name)
     }
 
     /// The entry with this name, when it belongs to `client`.
     pub fn get(&self, client: &UniqueName<'_>, name: &str) -> Option<T> {
-        let entries = self.entries();
-        let (owner, value) = entries.by_name.get(name)?;
-
-        (owner == client).then(|| value.clone())
+        self.entries()
+            .by_client
+            .get(client.as_str())?
+            .get(name)
+            .cloned()
     }
 
     /// Remove the entry with this name, when it belongs to `client`.
     pub fn remove(&self, client: &UniqueName<'_>, name: &str) -> Option<T> {
-        let mut entries = self.entries();
-        if entries.by_name.get(name)?.0 != *client {
-            return None;
-        }
-
-        entries.by_name.remove(name).map(|(_, value)| value)
+        self.entries()
+            .by_client
+            .get_mut(client.as_str())?
+            .remove(name)
     }
 
     fn forget(&self, client: &UniqueName<'_>) {
-        self.entries()
-            .by_name
-            .retain(|_, (owner, _)| owner != client);
+        self.entries().by_client.remove(client.as_str());
     }
 
     /// No code panics while it holds the lock, so a poisoned table is whole.
