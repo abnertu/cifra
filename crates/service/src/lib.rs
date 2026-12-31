@@ -17,15 +17,14 @@ use tokio::task::JoinSet;
 use zbus::Connection;
 use zbus::fdo::{DBusProxy, NameOwnerChangedStream};
 use zbus::names::BusName;
-use zbus::object_server::SignalEmitter;
 
 pub use interfaces::WireSecret;
 pub use keyring::Keyring;
 pub use memory::MemoryKeyring;
 
 use clients::Clients;
-use guard::Guarded;
-use interfaces::{Collection, Context, Item, Prompt, Service, Session};
+use guard::GuardedServer;
+use interfaces::Context;
 use owner::{Change, Owner};
 
 /// The tasks behind the interfaces.
@@ -57,22 +56,7 @@ pub async fn serve(connection: &Connection, keyring: impl Keyring) -> zbus::Resu
         bus,
     };
 
-    // An object that exists only as a registered path answers with an error of zbus when it
-    // is gone. These fallbacks answer for each path, so a client gets the errors of the draft.
-    let server = connection.object_server();
-    let service = Guarded::new(Service(context.clone()));
-    server.at(path::ROOT, service).await?;
-    for parent in [path::COLLECTIONS, path::ALIASES] {
-        let collections = Guarded::with_probe(Collection(context.clone()), "Locked");
-        server.at_fallback(parent, collections).await?;
-    }
-
-    let items = Guarded::with_probe(Item(context.clone()), "Locked");
-    server.at_fallback(path::COLLECTIONS, items).await?;
-    let sessions = Guarded::new(Session(context.clone()));
-    server.at_fallback(path::SESSIONS, sessions).await?;
-    let prompts = Guarded::new(Prompt(context));
-    server.at_fallback(path::PROMPTS, prompts).await?;
+    interfaces::serve(&GuardedServer::new(connection), context).await?;
 
     let mut tasks = JoinSet::new();
     tasks.spawn(owner_task);
@@ -86,28 +70,7 @@ pub async fn serve(connection: &Connection, keyring: impl Keyring) -> zbus::Resu
 async fn announce(connection: Connection, mut changes: UnboundedReceiver<Change>) {
     while let Some(change) = changes.recv().await {
         // Only the end of the bus stops a signal, and `watch` ends then too.
-        let _ = emit(&connection, change).await;
-    }
-}
-
-async fn emit(connection: &Connection, change: Change) -> zbus::Result<()> {
-    let id = match &change {
-        Change::Collection(name) => {
-            let emitter = SignalEmitter::new(connection, path::ROOT)?;
-            let collection = path::child(path::COLLECTIONS, name);
-
-            return Service::collection_changed(&emitter, collection.into()).await;
-        }
-        Change::Created(id) | Change::Changed(id) | Change::Deleted(id) => id,
-    };
-    let emitter = SignalEmitter::new(connection, path::child(path::COLLECTIONS, &id.collection))?;
-    let item = path::item(id).into();
-    match change {
-        Change::Created(_) => Collection::item_created(&emitter, item).await,
-        Change::Deleted(_) => Collection::item_deleted(&emitter, item).await,
-        Change::Changed(_) | Change::Collection(_) => {
-            Collection::item_changed(&emitter, item).await
-        }
+        let _ = interfaces::emit(&connection, change).await;
     }
 }
 

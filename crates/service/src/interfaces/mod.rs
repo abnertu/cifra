@@ -17,20 +17,22 @@ use serde::{Deserialize, Serialize};
 use zbus::fdo::DBusProxy;
 use zbus::message::Header;
 use zbus::names::{BusName, UniqueName};
+use zbus::object_server::SignalEmitter;
 use zbus::wire::Type;
-use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant};
+use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant};
 use zeroize::Zeroize;
 
-pub use collection::Collection;
-pub use item::Item;
-pub use prompt::Prompt;
-pub use service::Service;
-pub use session::Session;
+use collection::Collection;
+use item::Item;
+use prompt::Prompt;
+use service::Service;
+use session::Session;
 
 use crate::clients::Clients;
 use crate::error::Error;
+use crate::guard::GuardedServer;
 use crate::keyring::{Attributes, Secret};
-use crate::owner::Owner;
+use crate::owner::{Change, Owner};
 use crate::path;
 
 /// The `Secret` struct of the draft. The memory loses its value when the struct goes. It has
@@ -50,6 +52,50 @@ pub struct WireSecret {
 impl Drop for WireSecret {
     fn drop(&mut self) {
         self.value.zeroize();
+    }
+}
+
+/// Serve each interface.
+///
+/// An object that exists only as a registered path answers with an error of zbus when it is
+/// gone. These interfaces answer for each path, so a client gets the errors of the draft.
+pub async fn serve(server: &GuardedServer<'_>, context: Context) -> zbus::Result<()> {
+    server.at(path::ROOT, Service(context.clone())).await?;
+    for parent in [path::COLLECTIONS, path::ALIASES] {
+        let collections = Collection(context.clone());
+        server.below(parent, collections, Some("Locked")).await?;
+    }
+
+    let items = Item(context.clone());
+    server
+        .below(path::COLLECTIONS, items, Some("Locked"))
+        .await?;
+    server
+        .below(path::SESSIONS, Session(context.clone()), None)
+        .await?;
+
+    server.below(path::PROMPTS, Prompt(context), None).await
+}
+
+/// Send the signal of a change.
+pub async fn emit(connection: &Connection, change: Change) -> zbus::Result<()> {
+    let id = match &change {
+        Change::Collection(name) => {
+            let emitter = SignalEmitter::new(connection, path::ROOT)?;
+            let collection = path::child(path::COLLECTIONS, name);
+
+            return Service::collection_changed(&emitter, collection.into()).await;
+        }
+        Change::Created(id) | Change::Changed(id) | Change::Deleted(id) => id,
+    };
+    let emitter = SignalEmitter::new(connection, path::child(path::COLLECTIONS, &id.collection))?;
+    let item = path::item(id).into();
+    match change {
+        Change::Created(_) => Collection::item_created(&emitter, item).await,
+        Change::Deleted(_) => Collection::item_deleted(&emitter, item).await,
+        Change::Changed(_) | Change::Collection(_) => {
+            Collection::item_changed(&emitter, item).await
+        }
     }
 }
 

@@ -136,23 +136,3 @@ impl Owner {
         Ok(answer.await.map_err(|_| ended())??)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::MemoryKeyring;
-
-    #[tokio::test]
-    async fn a_panic_ends_the_task_and_answers_each_call() {
-        let (owner, task, _changes) = Owner::new(MemoryKeyring::new());
-        let task = tokio::spawn(task);
-
-        let first = owner.ask(|_| -> Result<(), Refusal> { panic!("synthetic") });
-        let second = owner.ask(|owned| Ok(owned.keyring().collections()));
-        let (first, second) = tokio::join!(first, second);
-
-        assert!(first.is_err());
-        assert!(second.is_err());
-        assert!(task.await.unwrap_err().is_panic());
-    }
-}

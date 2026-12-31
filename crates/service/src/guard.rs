@@ -11,33 +11,56 @@ use zbus::names::{InterfaceName, MemberName};
 use zbus::object_server::{DispatchResult, Interface, SignalEmitter};
 use zbus::{BoxDBusError, Connection, ObjectServer, OwnedVariant, Variant, fdo};
 
+/// The object server of a connection. It serves each interface behind the boundary.
+///
+/// Only the module `interfaces` can name the types of the service, and it registers them
+/// here. An interface that misses the boundary then does not compile.
+pub struct GuardedServer<'connection>(&'connection ObjectServer);
+
+impl<'connection> GuardedServer<'connection> {
+    /// The server of `connection`.
+    pub fn new(connection: &'connection Connection) -> Self {
+        Self(connection.object_server())
+    }
+
+    /// Serve the object at `path`.
+    pub async fn at(&self, path: &'static str, interface: impl Interface) -> zbus::Result<()> {
+        let guarded = Guarded {
+            interface,
+            probe: None,
+        };
+        self.0.at(path, guarded).await?;
+
+        Ok(())
+    }
+
+    /// Serve each object below `parent`.
+    ///
+    /// The probe is a property that each of these objects has. An interface without
+    /// properties has none.
+    pub async fn below(
+        &self,
+        parent: &'static str,
+        interface: impl Interface,
+        probe: Option<&'static str>,
+    ) -> zbus::Result<()> {
+        self.0
+            .at_fallback(parent, Guarded { interface, probe })
+            .await?;
+
+        Ok(())
+    }
+}
+
 /// An interface whose requests cannot panic.
 ///
 /// zbus runs a call as a task. A panic ends only that task, and the client then
 /// waits for an answer that never comes. This wrapper sends an error instead. The
 /// state of a request goes with it, and the keyring lives in another task.
-pub struct Guarded<I> {
+struct Guarded<I> {
     interface: I,
     /// A property that each object of the interface has.
     probe: Option<&'static str>,
-}
-
-impl<I> Guarded<I> {
-    /// Guard an interface without properties.
-    pub fn new(interface: I) -> Self {
-        Self {
-            interface,
-            probe: None,
-        }
-    }
-
-    /// Guard an interface whose objects all have the property `probe`.
-    pub fn with_probe(interface: I, probe: &'static str) -> Self {
-        Self {
-            interface,
-            probe: Some(probe),
-        }
-    }
 }
 
 /// What a client hears of a panic. The log holds the place.
@@ -203,7 +226,6 @@ mod tests {
             Builder::unix_stream(ours)
                 .server(Guid::generate())
                 .p2p()
-                .serve_at("/faulty", Guarded::new(Faulty("synthetic")))
                 .build(),
             // Without the boundary, the first call gets no answer.
             Builder::unix_stream(theirs)
@@ -212,6 +234,10 @@ mod tests {
                 .build(),
         )
         .unwrap();
+        GuardedServer::new(&service)
+            .at("/faulty", Faulty("synthetic"))
+            .await
+            .unwrap();
         let properties = "org.freedesktop.DBus.Properties";
         let name = "org.example.Faulty";
         let value = Variant::from(1_u32);
@@ -256,7 +282,5 @@ mod tests {
                 assert!(error.to_string().contains("fault of the daemon"), "{error}");
             }
         }
-
-        drop(service);
     }
 }
