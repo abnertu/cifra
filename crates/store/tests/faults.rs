@@ -239,10 +239,16 @@ mod tests {
             "sync" => "sync the new file",
             "rename" => "rename the new file",
             "sync directory" => "not durable",
+            "link" => "give the old file another name",
             call => panic!("{call}"),
         };
-        let is_prune = call == "unlink" && text.contains("remove an old snapshot");
-        assert!(text.contains(step) || is_prune, "{failed:?}: {text}");
+        // The same call for an older file has another reason in its text.
+        let is_other = match call {
+            "unlink" => text.contains("remove an old snapshot"),
+            "sync directory" => text.contains("sync the directory of"),
+            _ => false,
+        };
+        assert!(text.contains(step) || is_other, "{failed:?}: {text}");
         let reason = std::io::Error::from(errno).to_string();
         assert!(text.contains(&reason), "{failed:?}: {text}");
     }
@@ -791,6 +797,126 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Stores whose `login` a `recover` brings back: a whole file, a broken one and none.
+    fn each_loss() -> (Vec<Files>, Unlocked) {
+        let (whole, unlocked) = after_days(8);
+        let mut broken = whole.clone();
+        flip(broken.get_mut(LOGIN).unwrap());
+        let mut missing = whole.clone();
+        missing.remove(LOGIN);
+
+        (vec![whole, broken, missing], unlocked)
+    }
+
+    fn recover(store: &Held, unlocked: &Unlocked) -> Result<(), Error> {
+        let recovered = store.recover(PREV, unlocked, TIME + 9 * DAY)?;
+        recovered.durable?;
+
+        recovered.pruned
+    }
+
+    /// The bytes that a `recover` can need, or that nothing else holds, are there.
+    fn assert_nothing_lost(files: &Files, state: &Files) {
+        assert_eq!(state[PREV], files[PREV]);
+        let mut left = state.iter().filter(|(name, _)| !name.starts_with('.'));
+        let old = files.get(LOGIN);
+        assert!(old.is_none_or(|old| left.any(|(_, bytes)| bytes == old)));
+        assert!(snapshots(state).len() >= 7);
+        assert_whole_key_files(state);
+    }
+
+    fn assert_whole_key_files(state: &Files) {
+        for name in KEY_FILES {
+            assert!(KeyFile::parse(&state[name]).is_ok());
+        }
+    }
+
+    #[test]
+    fn crash_at_each_point_of_a_recover() {
+        let (stores, unlocked) = each_loss();
+        for files in stores {
+            let expected = read_login(&with(&files, LOGIN, &files[PREV]), &unlocked);
+            // Nothing tells the number of a file that is not there.
+            let lost = u64::from(files.contains_key(LOGIN));
+            let highest = snapshots(&files).into_iter().max().unwrap() + lost;
+            let is_done =
+                |state: &Files| state.get(LOGIN) != files.get(LOGIN) && state.contains_key(LOGIN);
+            crash(
+                &files,
+                |store| recover(store, &unlocked),
+                |state, returned| {
+                    assert_nothing_lost(&files, state);
+                    assert!(is_done(state) || !returned);
+                    crash(
+                        state,
+                        |store| recover(store, &unlocked),
+                        |state, returned| {
+                            assert_nothing_lost(&files, state);
+                            if is_done(state) {
+                                assert!(read_login(state, &unlocked) == expected);
+                                assert!(generation(state, LOGIN) > highest);
+                                assert_history(state);
+                            } else {
+                                assert!(!returned);
+                            }
+                        },
+                    );
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn fault_at_each_point_of_a_recover() {
+        let (stores, unlocked) = each_loss();
+        for files in stores {
+            let expected = read_login(&with(&files, LOGIN, &files[PREV]), &unlocked);
+            fail(
+                &files,
+                |_| (),
+                |store, ()| recover(store, &unlocked),
+                |directory, (), _| {
+                    let state = directory.files();
+                    assert_nothing_lost(&files, &state);
+                    // Without the new file, a whole old one is in its place.
+                    if CollectionFile::parse(files.get(LOGIN).map_or(&[], Vec::as_slice)).is_ok() {
+                        let found = generation(&state, LOGIN);
+                        assert!(state[LOGIN] == files[LOGIN] || found > generation(&files, LOGIN));
+                    }
+
+                    recover(&hold(directory), &unlocked).unwrap();
+                    assert!(read_login(&directory.files(), &unlocked) == expected);
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn a_recover_over_an_old_file_can_go_back() {
+        let (files, unlocked) = new_store();
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        let mut login = store.collection("login", &unlocked).unwrap();
+        for day in 1..=9 {
+            touch(&store, &mut login, TIME + day * DAY);
+        }
+
+        // Each of the 7 snapshots has a higher number than the file that a person put back.
+        directory.put(LOGIN, &files[LOGIN]);
+        let name = snapshot(generation(&files, LOGIN));
+        assert!(!directory.files().contains_key(&name));
+        recover(&store, &unlocked).unwrap();
+        assert!(directory.files()[&name] == files[LOGIN]);
+    }
+
+    /// The files with other bytes under one name.
+    fn with(files: &Files, name: &str, bytes: &[u8]) -> Files {
+        let mut files = files.clone();
+        files.insert(name.to_owned(), bytes.to_vec());
+
+        files
     }
 
     /// An operation that returned success keeps its state after a power loss.

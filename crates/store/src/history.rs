@@ -8,6 +8,7 @@ use std::io;
 
 use rustix::io::Errno;
 
+use crate::collection_file::Numbers;
 use crate::error::Error;
 use crate::store::{FileState, Held, Report, SUFFIX, Store};
 use crate::{Collection, CollectionFile, Failure, collection_file, limits};
@@ -17,7 +18,7 @@ const SNAPSHOTS: usize = 7;
 
 /// What an older file of a collection is.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     /// The generation before the last change.
     Prev,
     /// The last generation of a day.
@@ -26,7 +27,7 @@ enum Kind {
 
 impl Kind {
     /// The name of such a file, beside the file of the collection.
-    fn name(self, file: &str) -> String {
+    pub(crate) fn name(self, file: &str) -> String {
         match self {
             Self::Prev => format!("{file}.prev"),
             Self::Snapshot(generation) => format!("{file}.snapshot.{generation}"),
@@ -34,7 +35,7 @@ impl Kind {
     }
 
     /// The collection and the kind that a name stands for. `None` for a file of another kind.
-    fn of(name: &str) -> Option<(&str, Self)> {
+    pub(crate) fn of(name: &str) -> Option<(&str, Self)> {
         let (stem, rest) = name.split_once(SUFFIX)?;
         let kind = match rest.strip_prefix('.')? {
             "prev" => Self::Prev,
@@ -52,29 +53,23 @@ pub fn is_history(name: &str) -> bool {
     Kind::of(name).is_some()
 }
 
-/// A file whose checksum holds.
-pub struct Older {
-    /// The bytes.
-    pub bytes: Vec<u8>,
-    /// The count of the writes.
-    pub generation: u64,
-    /// The seconds since 1970 at the last change.
-    pub modified: u64,
+/// The name of a broken file that a `recover` moved away.
+pub fn refused(file: &str, number: u64) -> String {
+    format!("{file}.refused.{number}")
 }
 
-impl Older {
-    /// Take the bytes of a file of the collection `name`, when its checks without a key hold.
-    fn read(bytes: Vec<u8>, name: &str, store_id: &[u8; 16]) -> Option<Self> {
-        let file = CollectionFile::parse(&bytes).ok()?;
-        file.check_place(name, store_id).ok()?;
-        let (generation, modified) = (file.generation(), file.modified());
+/// Whether [`refused`] gives this name.
+pub fn is_refused(name: &str, file: &str) -> bool {
+    name.strip_prefix(file)
+        .and_then(|rest| rest.strip_prefix(".refused."))
+        .and_then(|number| number.parse().ok())
+        .is_some_and(|number| refused(file, number) == name)
+}
 
-        Some(Self {
-            bytes,
-            generation,
-            modified,
-        })
-    }
+/// A file whose checksum holds.
+pub struct Older {
+    pub bytes: Vec<u8>,
+    pub numbers: Numbers,
 }
 
 /// The number of the UTC day.
@@ -117,7 +112,7 @@ impl Store {
     }
 
     /// The names of the history of a collection.
-    fn history(&self, collection: &Collection) -> Result<Vec<(String, Kind)>, Error> {
+    pub(crate) fn history(&self, collection: &Collection) -> Result<Vec<(String, Kind)>, Error> {
         let names = self.file_names()?;
 
         Ok(names
@@ -132,12 +127,23 @@ impl Store {
     }
 
     /// Read an older file. `None` when it is missing or its checksum does not hold.
-    fn older(&self, name: &str, collection: &Collection) -> Result<Option<Older>, Error> {
+    pub(crate) fn older(
+        &self,
+        name: &str,
+        collection: &Collection,
+    ) -> Result<Option<Older>, Error> {
         let bytes = self.read(name, collection_file::MAGIC, limits::COLLECTION_FILE)?;
 
-        Ok(bytes
-            .and_then(Result::ok)
-            .and_then(|bytes| Older::read(bytes, collection.name(), collection.store_id())))
+        let Some(Ok(bytes)) = bytes else {
+            return Ok(None);
+        };
+        let numbers = CollectionFile::parse(&bytes).ok().and_then(|file| {
+            file.check_place(collection.name(), collection.store_id())
+                .is_ok()
+                .then(|| file.numbers())
+        });
+
+        Ok(numbers.map(|numbers| Older { bytes, numbers }))
     }
 
     /// The highest generation of the whole older files, for the next one to go above it. It is 0
@@ -147,9 +153,9 @@ impl Store {
         for (name, _) in self.history(collection)? {
             if let Some(older) = self.older(&name, collection)?
                 // Nothing authenticates the number here. The last one would stop each change.
-                && older.generation < limits::COUNTER
+                && older.numbers.generation < limits::COUNTER
             {
-                highest = highest.max(older.generation);
+                highest = highest.max(older.numbers.generation);
             }
         }
 
@@ -208,8 +214,8 @@ impl Held {
             }
         }
 
-        let name = Kind::Snapshot(old.generation).name(file);
-        if day(collection.modified()) != day(old.modified) && !names.contains(&name) {
+        let name = Kind::Snapshot(old.numbers.generation).name(file);
+        if day(collection.modified()) != day(old.numbers.modified) && !names.contains(&name) {
             let written = self.write_history(file, &name, &old.bytes);
             if written.is_ok() {
                 kept.snapshots.push(name);
@@ -237,8 +243,8 @@ impl Held {
         let Some(prev) = self.older(&Kind::Prev.name(file), collection)? else {
             return Ok(None);
         };
-        let name = Kind::Snapshot(prev.generation).name(file);
-        if day(prev.modified) >= day(old.modified) || names.contains(&name) {
+        let name = Kind::Snapshot(prev.numbers.generation).name(file);
+        if day(prev.numbers.modified) >= day(old.numbers.modified) || names.contains(&name) {
             return Ok(None);
         }
 
@@ -284,19 +290,22 @@ impl Held {
         is_durable: bool,
     ) -> Result<(), Error> {
         if is_durable && !kept.snapshots.is_empty() {
-            kept.note(self.prune(collection));
+            kept.note(self.prune(collection, None));
         }
 
         kept.result
     }
 
-    fn prune(&self, collection: &Collection) -> Result<(), Error> {
+    /// Remove the whole snapshots beyond the newest ones, but not `spared`. This one is the way
+    /// back from a `recover`, also when its number is low.
+    pub(crate) fn prune(&self, collection: &Collection, spared: Option<&str>) -> Result<(), Error> {
         let mut snapshots = Vec::new();
         for (name, kind) in self.history(collection)? {
             if kind != Kind::Prev
+                && Some(name.as_str()) != spared
                 && let Some(older) = self.older(&name, collection)?
             {
-                snapshots.push((older.generation, name));
+                snapshots.push((older.numbers.generation, name));
             }
         }
 
@@ -312,7 +321,7 @@ impl Held {
     }
 
     /// Write one file of the history. The sync of the directory comes with the change.
-    fn write_history(&self, file: &str, name: &str, bytes: &[u8]) -> Result<(), Error> {
+    pub(crate) fn write_history(&self, file: &str, name: &str, bytes: &[u8]) -> Result<(), Error> {
         self.put(&format!(".{file}.history.new"), name, bytes)
             .map(drop)
     }

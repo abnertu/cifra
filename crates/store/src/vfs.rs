@@ -70,6 +70,13 @@ pub trait Vfs: Send {
     /// The error of the system.
     fn rename(&self, from: &str, to: &str) -> Result<(), Errno>;
 
+    /// Give a file a second name. A file that has this name stays, with `EEXIST`.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system.
+    fn link(&self, from: &str, to: &str) -> Result<(), Errno>;
+
     /// Remove a name.
     ///
     /// # Errors
@@ -211,6 +218,10 @@ impl Vfs for RealFs {
 
     fn rename(&self, from: &str, to: &str) -> Result<(), Errno> {
         fs::renameat(&self.directory, from, &self.directory, to)
+    }
+
+    fn link(&self, from: &str, to: &str) -> Result<(), Errno> {
+        fs::linkat(&self.directory, from, &self.directory, to, AtFlags::empty())
     }
 
     fn unlink(&self, name: &str) -> Result<(), Errno> {

@@ -19,6 +19,7 @@ import unittest
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import store_reader
@@ -271,9 +272,9 @@ class StartTest(DurableTest):
 
     def test_a_fault_never_looks_like_an_empty_keyring(self) -> None:
         for name, line, state in (
-            ("checksum", "login.collection", "stopped (checksum)"),
-            ("mac", "login.collection", "stopped (mac)"),
-            ("no collection", "login.collection", "stopped (missing)"),
+            ("checksum", "login.collection", "stopped (checksum). Run `cifra recover`"),
+            ("mac", "login.collection", "stopped (mac). Run `cifra recover`"),
+            ("no collection", "login.collection", "stopped (missing). Run `cifra recover`"),
             ("no keys", "keys", "missing"),
         ):
             with self.subTest(name):
@@ -988,6 +989,220 @@ class HistoryAloneTest(DurableTest):
             self.client.service("SearchItems", "a{ss}", SEARCH)
 
         self.assertEqual(self.report(status=6)["login.collection"], "stopped (no key file)")
+
+
+class RecoverStoreTest(DurableTest):
+    """The store has the generations 1 without an item, 2 with 13 items and 3 without item 1."""
+
+    def prepare(self) -> None:
+        self.start()
+        self.unlock()
+        self.before = self.contents()
+        self.client.item(f"{LOGIN}/1", "Delete")
+        self.kill()
+
+    def contents(self) -> dict[str, bytes]:
+        """The secret of each item."""
+        session = self.client.open_session()
+        items = self.client.get(LOGIN, "Collection", "Items")[1]
+
+        return {path: self.client.read(session, path) for path in items}
+
+    def recover(self, file: str, status: int = 0) -> str:
+        return self.cifra("recover", file, text=PASSWORD + b"\n", status=status)
+
+    def assert_served(self, contents: dict[str, bytes]) -> None:
+        self.start()
+        self.unlock()
+        self.assertEqual(self.contents(), contents)
+        self.assertEqual(self.report()["attention"], "0")
+
+
+class RecoverTest(RecoverStoreTest):
+    def parse(self, name: str) -> store_reader.Collection:
+        """The file, as the second reader finds it in the place of the current one."""
+        place = self.home / "parse"
+        place.mkdir(mode=0o700, exist_ok=True)
+        shutil.copyfile(self.store / "keys", place / "keys")
+        shutil.copyfile(self.store / name, place / "login.collection")
+
+        return store_reader.read_store(place, PASSWORD).collections["login"]
+
+    def test_a_broken_file_gives_way(self) -> None:
+        self.kill()
+        path = self.store / "login.collection"
+        data = path.read_bytes()
+        wrong_mac = store_vectors.flip(data, -65)[:-32]
+        for number, broken in enumerate(
+            (
+                store_vectors.flip(data, -1),
+                wrong_mac + store_reader.checksum(wrong_mac),
+                b"no collection",
+            ),
+            1,
+        ):
+            path.write_bytes(broken)
+            output = self.recover("login.collection.prev")
+            refused = f"login.collection.refused.{number}"
+            self.assertIn(f"the file before it: {refused}\n", output)
+            self.assertEqual((self.store / refused).read_bytes(), broken)
+
+        self.assert_served(self.before)
+
+    def test_a_missing_file_comes_back(self) -> None:
+        self.kill()
+        (self.store / "login.collection").unlink()
+        output = self.recover("login.collection.prev")
+        self.assertEqual(
+            output,
+            "recovered login.collection.prev\nlogin.collection: ok (generation 3, 13 items)\n",
+        )
+        self.assert_served(self.before)
+
+    def test_a_whole_file_can_come_back_again(self) -> None:
+        self.unlock()
+        after = self.contents()
+        self.kill()
+        current = (self.store / "login.collection").read_bytes()
+        prev = (self.store / "login.collection.prev").read_bytes()
+        output = self.recover("login.collection.prev")
+        self.assertIn("login.collection: ok (generation 4, 13 items)\n", output)
+        self.assertIn("the file before it: login.collection.snapshot.3\n", output)
+        self.assertEqual((self.store / "login.collection.snapshot.3").read_bytes(), current)
+        self.assertEqual((self.store / "login.collection.prev").read_bytes(), prev)
+        self.assert_served(self.before)
+        self.kill()
+        output = self.recover("login.collection.snapshot.3")
+        self.assertIn("login.collection: ok (generation 5, 12 items)\n", output)
+        self.assert_served(after)
+
+    def test_no_item_id_comes_back(self) -> None:
+        """A client can still have the path of an item that only the broken file had."""
+        self.unlock()
+        session = self.client.open_session()
+        lost = self.client.create(session, "lost", {"name": "lost"}, b"synthetic")
+        self.kill()
+        path = self.store / "login.collection"
+        path.write_bytes(store_vectors.flip(path.read_bytes(), -1))
+        # The first recover moves the broken file away. The second one still finds its numbers.
+        for file in ("login.collection.snapshot.2", "login.collection.snapshot.1"):
+            self.recover(file)
+
+        # The broken file has the generation 4.
+        self.assertEqual(self.parse("login.collection").generation, 6)
+        self.start()
+        self.unlock()
+        session = self.client.open_session()
+        new = self.client.create(session, "new", {"name": "new"}, b"synthetic")
+        self.assertGreater(int(new.rpartition("/")[2]), int(lost.rpartition("/")[2]))
+
+    def test_a_header_without_room_does_not_count(self) -> None:
+        self.kill()
+        path = self.store / "login.collection"
+        data = bytearray(path.read_bytes())
+        data[34:42] = (2**64 - 2).to_bytes(8, "little")
+        path.write_bytes(data)
+        output = self.recover("login.collection.prev")
+        self.assertIn("login.collection: ok (generation 3, 13 items)\n", output)
+        self.assert_served(self.before)
+
+    def test_the_list(self) -> None:
+        self.kill()
+        before = self.snapshot()
+        output = self.cifra("recover", text=PASSWORD + b"\n")
+        lines = dict(line.split(": ", 1) for line in output.splitlines())
+        history = {"prev": 2, "snapshot.1": 1, "snapshot.2": 2}
+        self.assertEqual(
+            list(lines),
+            ["login.collection", *(f"login.collection.{name}" for name in history)],
+        )
+        for name, line in lines.items():
+            found = self.parse(name)
+            time = datetime.fromtimestamp(found.modified, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+            count = len(found.items)
+            self.assertEqual(line, f"ok (generation {found.generation}, {count} items), {time}")
+
+        for value in ("item 1", "größe", "number", "secret-", "text/plain"):
+            self.assertNotIn(value, output)
+
+        self.assertEqual(self.snapshot(), before)
+
+
+class RecoverRefusalTest(RecoverStoreTest):
+    def assert_refused(self, file: str, status: int, reason: str) -> None:
+        """The command names the reason and changes no file."""
+        before = self.snapshot()
+        self.assertIn(reason, self.recover(file, status=status))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_refused_file_does_not_come_back(self) -> None:
+        self.kill()
+        vectors = store_vectors.VECTORS
+        prev = self.store / "login.collection.prev"
+        whole = prev.read_bytes()
+        changed = store_vectors.flip(whole, 42)[:-32]
+        sealed = (vectors / "refused" / "sealed--part-of-another-item.collection").read_bytes()
+        for name in KEY_FILES:
+            shutil.copyfile(vectors / "keys", self.store / name)
+
+        for data, reason in (
+            (store_vectors.flip(whole, -1), "checksum"),
+            (changed + store_reader.checksum(changed), "foreign"),
+            (sealed, "sealed"),
+        ):
+            prev.write_bytes(data)
+            self.assert_refused(prev.name, 6, f"{prev.name}: refused ({reason})")
+            output = self.cifra("recover", text=PASSWORD + b"\n", status=6)
+            self.assertIn(f"{prev.name}: refused ({reason})\n", output)
+
+    def test_a_changed_mac_does_not_come_back(self) -> None:
+        self.kill()
+        prev = self.store / "login.collection.prev"
+        data = store_vectors.flip(prev.read_bytes(), -65)[:-32]
+        prev.write_bytes(data + store_reader.checksum(data))
+        self.assert_refused(prev.name, 6, f"{prev.name}: refused (mac)")
+
+    def test_other_names_do_not_come_back(self) -> None:
+        self.kill()
+        shutil.copyfile(
+            self.store / "login.collection.prev", self.store / "login.collection.refused.1"
+        )
+        for name in (
+            "login.collection",
+            "login.collection.refused.1",
+            "login.collection.snapshot.01",
+            "../login.collection.prev",
+            "keys",
+        ):
+            self.assert_refused(name, 1, "can come back")
+
+        self.assert_refused("login.collection.snapshot.9", 6, "missing")
+
+    def test_a_wrong_password(self) -> None:
+        self.kill()
+        before = self.snapshot()
+        for arguments in ((), ("login.collection.prev",)):
+            self.cifra("recover", *arguments, text=b"wrong\n", status=5)
+
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_file_of_a_later_version_stays(self) -> None:
+        self.kill()
+        path = self.store / "login.collection"
+        data = bytearray(path.read_bytes())
+        data[8] = 2
+        path.write_bytes(data)
+        self.assert_refused("login.collection.prev", 6, "login.collection: refused (version)")
+
+
+class RecoverInUseTest(DurableTest):
+    def test_a_running_daemon_keeps_the_store(self) -> None:
+        before = self.snapshot()
+        for arguments in ((), ("login.collection.prev",)):
+            output = self.cifra("recover", *arguments, text=PASSWORD + b"\n", status=1)
+            self.assertIn("in use", output)
+
+        self.assertEqual(self.snapshot(), before)
 
 
 class SoakIsolationTest(DaemonTest):

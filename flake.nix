@@ -65,6 +65,7 @@
           fileset = fileset.unions [
             ./scripts/soak.py
             ./tests/interop
+            ./tests/vectors
           ];
         };
 

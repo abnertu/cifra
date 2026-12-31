@@ -4,7 +4,7 @@ A Secret Service provider for Linux desktop sessions without a desktop environme
 
 [![Validate](https://github.com/abnertu/cifra/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/abnertu/cifra/actions/workflows/validate.yml?query=branch%3Amain)
 
-**Not usable yet.** The daemon keeps one copy of its store and has no recovery yet, and no part of the code has an independent audit. It refuses the usual bus of a login session, `$XDG_RUNTIME_DIR/bus`. It does not know a login bus at another place, such as that of `dbus-launch`. Keep your secrets in [gnome-keyring](https://gitlab.gnome.org/GNOME/gnome-keyring) or [oo7](https://github.com/linux-credentials/oo7).
+**Not usable yet.** The daemon does not start with a login session yet, and no part of the code has an independent audit. It refuses the usual bus of a login session, `$XDG_RUNTIME_DIR/bus`. It does not know a login bus at another place, such as that of `dbus-launch`. Keep your secrets in [gnome-keyring](https://gitlab.gnome.org/GNOME/gnome-keyring) or [oo7](https://github.com/linux-credentials/oo7).
 
 ## Goal
 
@@ -77,7 +77,7 @@ Use synthetic secrets only.
    exit
    ```
 
-`cifra lock` locks the keyring. A new start of the daemon also begins locked. `cifrad --ephemeral` keeps each item in memory only, and needs no store.
+`cifra lock` locks the keyring. A new start of the daemon also begins locked. `cifra recover` brings an older generation back. `cifrad --ephemeral` keeps each item in memory only, and needs no store.
 
 The [reference](docs/reference/) lists each option and each member of the D-Bus interfaces.
 

@@ -40,6 +40,12 @@ The first change on another UTC day keeps the file before it as a snapshot. A da
 
 The names carry the generation and not the date, because only the generation grows with each change.
 
+### Recover to a new generation
+
+`cifra recover` writes the content of an older file as the next generation. A copy of the older file would bring its number and its next item ID back. Two states would then have one number, and a client with an old path could reach another item.
+
+The command works without the daemon and under the lock of the store. It loses no file: the current one stays as a snapshot, or as `.refused.<n>` when it is broken. A broken file gets this name by a link and not by a rename. A rename would leave no current file until the new one is there, and POSIX promises neither name after a power loss.
+
 ### A fault of the history stops no change
 
 A person who stores a password needs that change more than an older file. The daemon reports the fault, and the next change tries again.

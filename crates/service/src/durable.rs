@@ -538,7 +538,14 @@ impl DurableKeyring {
                 let state = count("open", open.generation(), open.items().len());
                 lines.add(FILE, state, false);
             }
-            Login::Stopped(cause) => lines.add(FILE, format!("stopped ({cause})"), true),
+            Login::Stopped(cause) => {
+                let hint = match cause {
+                    // A restore needs the key, and does not help against a file of a later version.
+                    Cause::NoKeyFile | Cause::Fault(_) | Cause::Refused(Reason::Version) => "",
+                    Cause::Missing | Cause::Refused(_) => ". Run `cifra recover`",
+                };
+                lines.add(FILE, format!("stopped ({cause}){hint}"), true);
+            }
         }
 
         match self.store.check() {

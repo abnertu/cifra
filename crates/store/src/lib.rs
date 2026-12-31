@@ -16,6 +16,7 @@ mod history;
 mod key_file;
 pub mod limits;
 mod parts;
+mod recover;
 mod refusal;
 mod store;
 pub mod vfs;
@@ -24,6 +25,7 @@ pub use collection_file::{Change, Collection, CollectionFile, ItemInfo, LockedVi
 pub use error::Error;
 pub use key_file::KeyFile;
 pub use parts::{Meta, Secret};
+pub use recover::{Recovered, Version};
 pub use refusal::{Failure, Reason};
 pub use store::{
     Applied, FileState, Held, KeyFileName, Report, Store, Unlocked, make_directory, numbers,

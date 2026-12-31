@@ -253,6 +253,15 @@ pub struct Unlocked {
 }
 
 impl Unlocked {
+    /// Open a file of the collection `name`.
+    pub(crate) fn open(
+        &self,
+        file: CollectionFile<'_>,
+        name: &str,
+    ) -> Result<Collection, crate::Failure> {
+        file.open(name, self.chosen.file.store_id(), &self.master)
+    }
+
     /// The key of the store.
     #[must_use]
     pub fn master(&self) -> &MasterKey {
@@ -435,9 +444,7 @@ impl Store {
     pub fn check_all(&self, unlocked: &Unlocked) -> Result<Vec<Report>, Error> {
         let mut reports = Vec::from(unlocked.chosen.reports());
         let check = |name: &str, bytes: &[u8]| {
-            let store_id = unlocked.chosen.file.store_id();
-            let collection =
-                CollectionFile::parse(bytes)?.open(name, store_id, &unlocked.master)?;
+            let collection = unlocked.open(CollectionFile::parse(bytes)?, name)?;
             collection.check_all()?;
 
             Ok(FileState::Whole {
@@ -486,7 +493,7 @@ impl Store {
         let keys = &unlocked.chosen.file;
         let mut collection = CollectionFile::parse(&bytes)
             .map_err(Into::into)
-            .and_then(|whole| whole.open(name, keys.store_id(), &unlocked.master))
+            .and_then(|whole| unlocked.open(whole, name))
             .map_err(|failure| Error::of_file(&file, failure))?;
         collection.set_source(stamp, keys.bytes(), unlocked.chosen.stamps);
 
@@ -583,7 +590,7 @@ impl Store {
         }))
     }
 
-    fn names(&self) -> Result<Vec<Vec<u8>>, Error> {
+    pub(crate) fn names(&self) -> Result<Vec<Vec<u8>>, Error> {
         self.files
             .list()
             .map_err(Error::at("list the data directory"))
@@ -705,9 +712,9 @@ enum Current {
 }
 
 /// A file that is in place.
-struct Replaced {
-    durable: Result<(), io::Error>,
-    stamp: Option<Stamp>,
+pub struct Replaced {
+    pub durable: Result<(), io::Error>,
+    pub stamp: Option<Stamp>,
 }
 
 /// The directory of a store, with the lock of the writers.
@@ -1086,13 +1093,9 @@ impl Held {
 
         match CollectionFile::parse(&bytes) {
             Ok(there) if there.checksum() == source.checksum => {
-                let (generation, modified) = (there.generation(), there.modified());
+                let numbers = there.numbers();
 
-                Ok(Current::Same(Older {
-                    bytes,
-                    generation,
-                    modified,
-                }))
+                Ok(Current::Same(Older { bytes, numbers }))
             }
             // This store wrote the file, so also a later version in it is a decay.
             Err(_) if untouched => Ok(Current::Lost),
@@ -1137,7 +1140,7 @@ impl Held {
     ///
     /// A reader sees the old bytes or the new ones. Each sync comes before the step that needs
     /// it: the bytes before the rename, and the rename before the caller goes on.
-    fn replace(&self, name: &str, bytes: &[u8]) -> Result<Replaced, Error> {
+    pub(crate) fn replace(&self, name: &str, bytes: &[u8]) -> Result<Replaced, Error> {
         let file = self.put(&format!(".{name}.new"), name, bytes)?;
 
         // The stamp comes before the slow sync, so that no write of a program gets into it.

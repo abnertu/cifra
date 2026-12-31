@@ -395,6 +395,20 @@ impl Vfs for FaultFs {
         Ok(())
     }
 
+    fn link(&self, from: &str, to: &str) -> Result<(), Errno> {
+        let mut state = self.state();
+        state.call_for("link", from)?;
+        let file = *state.disk.live.get(from).ok_or(Errno::NOENT)?;
+        if state.disk.live.contains_key(to) {
+            return Err(Errno::EXIST);
+        }
+
+        state.disk.live.insert(to.to_owned(), file);
+        state.disk.touch(file);
+
+        Ok(())
+    }
+
     fn unlink(&self, name: &str) -> Result<(), Errno> {
         let mut state = self.state();
         state.call_for("unlink", name)?;

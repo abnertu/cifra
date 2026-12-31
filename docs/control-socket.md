@@ -80,6 +80,7 @@ attention: <count>
   - `history: failed`. The change itself is on the disk.
   - `healed: yes`. The daemon brought back a collection file or a key file that the disk lost.
   - `unsaved: yes`. A lock dropped changes that the disk does not have ([Durability](durability.md#before-the-memory-goes)).
+- A stopped collection that an older file can bring back names `cifra recover`.
 - A data directory without a store has no lines for its files.
 
 Without a daemon, `cifra status` prints `daemon: not running` and the state of each file.

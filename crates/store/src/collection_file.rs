@@ -8,6 +8,7 @@ use cifra_crypto::{MacKey, MasterKey, SealKey, Sealed, SecretBytes, index_hash, 
 use crate::cursor::Cursor;
 use crate::envelope::{self, VERSION};
 use crate::parts::{self, Meta, Secret};
+use crate::store::{FileState, Report};
 use crate::vfs::Stamp;
 use crate::{Failure, KeyFileName, Reason, limits};
 
@@ -41,6 +42,17 @@ struct Header {
     next_id: u64,
     name: String,
     label: String,
+}
+
+/// The open numbers that place a file among the others of its collection.
+#[derive(Clone, Copy)]
+pub struct Numbers {
+    /// The count of the writes.
+    pub generation: u64,
+    /// The ID that the next item gets.
+    pub next_id: u64,
+    /// The seconds since 1970 at the last change.
+    pub modified: u64,
 }
 
 impl Header {
@@ -80,6 +92,14 @@ impl Header {
         }
 
         Ok(header)
+    }
+
+    fn numbers(&self) -> Numbers {
+        Numbers {
+            generation: self.generation,
+            next_id: self.next_id,
+            modified: self.modified,
+        }
     }
 
     /// Write the fields, with the generation after this one.
@@ -493,10 +513,18 @@ impl<'a> CollectionFile<'a> {
         self.header.generation
     }
 
-    /// The seconds since 1970 at the last change.
-    #[must_use]
-    pub fn modified(&self) -> u64 {
-        self.header.modified
+    /// The numbers of the header.
+    pub(crate) fn numbers(&self) -> Numbers {
+        self.header.numbers()
+    }
+
+    /// The numbers of a file that can be broken behind its header.
+    pub(crate) fn numbers_of(bytes: &[u8]) -> Result<Numbers, Reason> {
+        envelope::check_head(bytes, MAGIC)?;
+        let mut fields = Cursor::new(bytes, Reason::Length);
+        fields.take(envelope::HEAD)?;
+
+        Ok(Header::read(&mut fields)?.numbers())
     }
 
     /// The checksum, which tells two states of a file apart.
@@ -723,6 +751,29 @@ impl Collection {
     /// Whether a key file came back since the last call.
     pub(crate) fn take_restored(&mut self) -> bool {
         mem::take(&mut self.restored)
+    }
+
+    pub(crate) fn numbers(&self) -> Numbers {
+        self.state.header.numbers()
+    }
+
+    /// Take this content as the newest one, above each generation and each item ID that was.
+    pub(crate) fn restore(&mut self, generation: u64, next_id: u64, time: u64) {
+        self.raise_floor(generation);
+        let header = &mut self.state.header;
+        header.next_id = header.next_id.max(next_id);
+        header.modified = time;
+    }
+
+    /// The state for a report.
+    pub(crate) fn report(&self, file: String) -> Report {
+        Report {
+            file,
+            state: FileState::Whole {
+                generation: self.generation(),
+                count: self.items().len(),
+            },
+        }
     }
 
     /// Record that `bytes` of [`Collection::encode`] are the file now.

@@ -1,9 +1,11 @@
-//! `cifra` makes a store, checks it, changes its password and opens the keyring of the daemon.
+//! `cifra` makes a store, checks it, changes its password, brings back an older generation, and
+//! opens the keyring of the daemon.
 
 #![forbid(unsafe_code)]
 
 mod control;
 mod password;
+mod recover;
 
 use std::io::{self, Write};
 use std::panic;
@@ -63,6 +65,21 @@ enum Command {
     ///
     /// The daemon must not run, because it holds the store.
     ChangePassword(Kdf),
+    /// Bring back an older generation of a collection. Without a file, list what is there.
+    ///
+    /// The list has the current file of each collection and its history. Each line shows the
+    /// generation, the number of items and the time of the last change, or why the file is
+    /// refused. The output holds no label, no attribute and no secret.
+    ///
+    /// The current file keeps its bytes. A whole one becomes a snapshot, so a `recover` of that
+    /// snapshot goes back. A broken one becomes `<name>.collection.refused.<n>`, and nothing
+    /// removes it.
+    ///
+    /// The daemon must not run, because it holds the store.
+    Recover {
+        /// The file to bring back, such as `login.collection.prev`.
+        file: Option<String>,
+    },
     /// Open the keyring of the daemon with a password.
     ///
     /// An unlock of an open keyring checks the password and changes nothing.
@@ -224,10 +241,7 @@ fn run(command: Command) -> Result<(), Failure> {
         Command::Init(kdf) => {
             let cost = kdf.cost()?;
             let password = Passwords::open()?.read_new("Password of the new store")?;
-            let time = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(|_| Failure::Other("the clock is before 1970".to_owned()))?;
-            Held::create(&directory, &password, cost, time.as_secs())?;
+            Held::create(&directory, &password, cost, now()?)?;
 
             announce(&format!(
                 "created {}: keys (1 slot, Argon2id {} MiB, {} passes), login.collection",
@@ -242,6 +256,14 @@ fn run(command: Command) -> Result<(), Failure> {
             no_password,
             repair,
         } => verify(Store::open(&directory)?, no_password, repair),
+        Command::Recover { file } => {
+            let store = Store::open(&directory)?.hold()?;
+            let unlocked = unlock(&store, &read_password()?)?;
+            match file {
+                Some(file) => recover::restore(&store, &unlocked, &file, now()?),
+                None => recover::list(&store, &unlocked),
+            }
+        }
         Command::ChangePassword(kdf) => {
             let cost = kdf.cost()?;
             // The lock comes first, so that nobody types passwords for a store in use.
@@ -257,6 +279,13 @@ fn run(command: Command) -> Result<(), Failure> {
             Ok(())
         }
     }
+}
+
+fn now() -> Result<u64, Failure> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|time| time.as_secs())
+        .map_err(|_| Failure::Other("the clock is before 1970".to_owned()))
 }
 
 fn verify(store: Store, no_password: bool, repair: bool) -> Result<(), Failure> {

@@ -91,6 +91,23 @@ The first change after an unlock reads the header of each older file. Its own ge
 
 An older file still holds an item that a change removed. The last snapshot goes after changes on 7 more days.
 
+### Bring an older file back
+
+`cifra recover` lists the current file and its history. `cifra recover <file>` makes the content of `.prev` or of a snapshot the newest generation. The daemon must not run.
+
+1. Take the lock, and open each part of the older file with the password. A refused file does not come back.
+2. Give the current file a second name, and sync the directory. A whole file gets the name of its snapshot, as a copy. A broken one gets the link `<file>.refused.<n>` with the lowest free number.
+3. Write the new file as [each change](#the-write-of-one-change) does.
+4. Remove the snapshots beyond 7, but not the one from step 2.
+
+- To undo a recovery, recover the snapshot from step 2. `.prev` stays as it was.
+- A crash in each step leaves the current file or the new one in its place. The same command works again.
+- A failed step before the new file ends the command. The older files are then as before.
+- The new generation and the next item ID go above those of each file of the collection. For a broken file, the header counts also when the checksum fails. A client can still hold the path of an item that only this file had.
+- A header that does not parse, or whose number is the last one, does not count. The command warns, because its item IDs can then come again.
+- A current file of a later version stays, and the command refuses.
+- Cifra never removes a `.refused.<n>`. `status` and `verify` do not check it.
+
 ### When a step fails
 
 - **A failure before the rename is complete** leaves the old state in memory and on the disk. The client gets an error, and no signal goes out.
@@ -122,9 +139,9 @@ The model takes three facts about the file system for granted:
 
 ext4, btrfs and XFS are taken to give them. No test cuts the power of a real disk. FAT, NFS and CIFS are not supported.
 
-- **One copy.** The daemon keeps one copy of a collection and has no way back to an older one. A file that decays while the keyring is locked ends as `stopped`, and no command repairs it. Real secrets need that recovery first ([ADR 0008](adr/0008-gates-for-real-secrets.md)).
+- **One directory.** The current file and its history are on one disk. When the disk fails as a whole, only a backup of the directory helps.
 - **A short window.** A file that another program puts there between the steps 3 and 6 is written over. Only a program that ignores the lock can do this.
-- **The lock.** One program holds the data directory with `flock` on the directory itself. The daemon holds it from its start to its end. `cifra init`, `change-password` and `verify --repair` then answer `in use`.
+- **The lock.** One program holds the data directory with `flock` on the directory itself. The daemon holds it from its start to its end. `cifra init`, `change-password`, `recover` and `verify --repair` then answer `in use`.
 - **Mixed versions.** A `cifra` from before this lock used the file `lock`, and does not see the daemon. Use both programs of one build.
 
 ## The states at the start

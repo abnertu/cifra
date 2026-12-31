@@ -19,6 +19,7 @@ Commands:
   init             Make a store with one password and the empty collection `login`
   verify           Open each file of the store, and print its state
   change-password  Replace a password. The first line of the input is the old one, the second line the new one
+  recover          Bring back an older generation of a collection. Without a file, list what is there
   unlock           Open the keyring of the daemon with a password
   lock             Lock the keyring of the daemon. It then holds no key and no secret of the store
   status           Print the state of the daemon and of its store
@@ -100,6 +101,28 @@ Options:
 
           [default: 3]
 
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### cifra recover
+
+```text
+Bring back an older generation of a collection. Without a file, list what is there.
+
+The list has the current file of each collection and its history. Each line shows the generation, the number of items and the time of the last change, or why the file is refused. The output holds no label, no attribute and no secret.
+
+The current file keeps its bytes. A whole one becomes a snapshot, so a `recover` of that snapshot goes back. A broken one becomes `<name>.collection.refused.<n>`, and nothing removes it.
+
+The daemon must not run, because it holds the store.
+
+Usage: cifra recover [FILE]
+
+Arguments:
+  [FILE]
+          The file to bring back, such as `login.collection.prev`
+
+Options:
   -h, --help
           Print help (see a summary with '-h')
 ```

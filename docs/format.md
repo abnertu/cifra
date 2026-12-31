@@ -8,6 +8,7 @@ The store is a directory with these files:
 - `keys.copy` holds the same bytes as `keys`.
 - `<name>.collection` holds one collection. There is one such file for each collection.
 - `<name>.collection.prev` and `<name>.collection.snapshot.<generation>` hold older generations of that collection, in the same format. `<generation>` is a decimal number without leading zeros. A reader checks such a file as `<name>.collection`.
+- `<name>.collection.refused.<n>` holds a broken file that a recovery replaced. No reader opens it as a collection.
 
 A reader ignores each other name, such as the file `lock` of an earlier build.
 
