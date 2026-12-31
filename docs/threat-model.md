@@ -1,6 +1,6 @@
 # Threat model
 
-This document states what the finished daemon protects and what it does not. The daemon stores nothing on the disk yet. Only the command `cifra` writes such a store.
+This document states what the finished daemon protects and what it does not. The daemon keeps one copy of the store and has no recovery yet, so it holds no real secret before [the gates](adr/0008-gates-for-real-secrets.md) pass.
 
 ## Protected
 

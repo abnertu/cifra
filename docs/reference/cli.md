@@ -5,13 +5,13 @@
 ## cifra
 
 ```text
-Make a store for secrets, check it, and change its password.
+Make a store for secrets, check it, change its password, and open the keyring of the daemon.
 
 Use synthetic secrets only. No part of the code has an independent audit.
 
 The store is the directory `cifra` in `$XDG_DATA_HOME`, or in `~/.local/share` without that variable. Each password is one line of standard input. A terminal does not show it.
 
-Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 5 for a wrong password, 6 when a file of the store is refused or `keys.copy` is not the same as `keys`.
+Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 5 for a wrong password, 6 when a file of the store is refused, `keys.copy` is not the same as `keys`, or `status` has a line that needs a person.
 
 Usage: cifra <COMMAND>
 
@@ -19,6 +19,9 @@ Commands:
   init             Make a store with one password and the empty collection `login`
   verify           Open each file of the store, and print its state
   change-password  Replace a password. The first line of the input is the old one, the second line the new one
+  unlock           Open the keyring of the daemon with a password
+  lock             Lock the keyring of the daemon. It then holds no key and no secret of the store
+  status           Print the state of the daemon and of its store
   help             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -82,6 +85,8 @@ Replace a password. The first line of the input is the old one, the second line 
 
 The collections stay as they are. An old copy of the key file still opens with the old password.
 
+The daemon must not run, because it holds the store.
+
 Usage: cifra change-password [OPTIONS]
 
 Options:
@@ -95,6 +100,45 @@ Options:
 
           [default: 3]
 
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### cifra unlock
+
+```text
+Open the keyring of the daemon with a password.
+
+An unlock of an open keyring checks the password and changes nothing.
+
+Usage: cifra unlock
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### cifra lock
+
+```text
+Lock the keyring of the daemon. It then holds no key and no secret of the store
+
+Usage: cifra lock
+
+Options:
+  -h, --help  Print help
+```
+
+### cifra status
+
+```text
+Print the state of the daemon and of its store.
+
+The last line counts the lines that need a person. The output holds no label, no attribute and no secret. Without a daemon, it prints the state of each file and exits with 1.
+
+Usage: cifra status
+
+Options:
   -h, --help
           Print help (see a summary with '-h')
 ```

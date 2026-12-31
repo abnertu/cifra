@@ -1,15 +1,15 @@
-//! `cifra` makes a store, checks it and changes its password.
+//! `cifra` makes a store, checks it, changes its password and opens the keyring of the daemon.
 
 #![forbid(unsafe_code)]
 
+mod control;
 mod password;
 
-use std::ffi::OsString;
 use std::io::{self, Write};
+use std::panic;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::{env, panic};
 
 use cifra_crypto::{Cost, Guarded, memory_locked};
 use cifra_store::{Error, Held, Reason, Report, Store, Unlocked};
@@ -19,7 +19,7 @@ use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior,
 
 use crate::password::Passwords;
 
-/// Make a store for secrets, check it, and change its password.
+/// Make a store for secrets, check it, change its password, and open the keyring of the daemon.
 ///
 /// Use synthetic secrets only. No part of the code has an independent audit.
 ///
@@ -27,7 +27,8 @@ use crate::password::Passwords;
 /// that variable. Each password is one line of standard input. A terminal does not show it.
 ///
 /// Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 5 for a wrong password,
-/// 6 when a file of the store is refused or `keys.copy` is not the same as `keys`.
+/// 6 when a file of the store is refused, `keys.copy` is not the same as `keys`, or `status`
+/// has a line that needs a person.
 #[derive(Parser)]
 #[command(version)]
 struct Options {
@@ -59,7 +60,20 @@ enum Command {
     ///
     /// The collections stay as they are. An old copy of the key file still opens with the old
     /// password.
+    ///
+    /// The daemon must not run, because it holds the store.
     ChangePassword(Kdf),
+    /// Open the keyring of the daemon with a password.
+    ///
+    /// An unlock of an open keyring checks the password and changes nothing.
+    Unlock,
+    /// Lock the keyring of the daemon. It then holds no key and no secret of the store.
+    Lock,
+    /// Print the state of the daemon and of its store.
+    ///
+    /// The last line counts the lines that need a person. The output holds no label, no attribute
+    /// and no secret. Without a daemon, it prints the state of each file and exits with 1.
+    Status,
 }
 
 /// The cost of the password hash. A higher cost makes each guess and each unlock slower.
@@ -99,6 +113,10 @@ enum Failure {
     Store(Error),
     /// The output names each file that needs attention.
     Reported,
+    /// The output says why, and the exit status is 1.
+    Silent,
+    /// The daemon refused, with this exit status and reason.
+    Refused(u8, String),
     /// A fault with its reason.
     Other(String),
 }
@@ -118,6 +136,8 @@ impl Failure {
     fn report(self) -> ExitCode {
         let (status, line) = match self {
             Self::Reported => return ExitCode::from(6),
+            Self::Silent => return ExitCode::FAILURE,
+            Self::Refused(status, line) => (status, line),
             Self::Other(line) => (1, line),
             Self::Store(error) => {
                 let status = match &error {
@@ -198,6 +218,9 @@ fn announce(change: &str) {
 fn run(command: Command) -> Result<(), Failure> {
     let directory = data_directory()?;
     match command {
+        Command::Unlock => control::unlock(),
+        Command::Lock => control::lock(),
+        Command::Status => control::status(),
         Command::Init(kdf) => {
             let cost = kdf.cost()?;
             let password = Passwords::open()?.read_new("Password of the new store")?;
@@ -311,17 +334,7 @@ fn print(text: &str) -> Result<(), Failure> {
         .map_err(|error| Failure::Other(format!("cannot write the output: {error}")))
 }
 
-/// The directory of the store, as the XDG Base Directory Specification says.
 fn data_directory() -> Result<PathBuf, Failure> {
-    // The specification says to ignore a relative path.
-    let absolute = |name: &str| {
-        env::var_os(name)
-            .map(|path: OsString| PathBuf::from(path))
-            .filter(|path| path.is_absolute())
-    };
-
-    absolute("XDG_DATA_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
-        .map(|data| data.join("cifra"))
+    cifra_control::data_directory()
         .ok_or_else(|| Failure::Other("neither XDG_DATA_HOME nor HOME is set".to_owned()))
 }

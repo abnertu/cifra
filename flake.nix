@@ -99,21 +99,6 @@
           installPhase = "install -D target/release/examples/synthetic $out/bin/synthetic";
           meta.mainProgram = "synthetic";
         };
-
-        # A check from the step on that adds the commands of `cifra`.
-        durable =
-          pkgs.runCommand "cifra-durable"
-            {
-              nativeBuildInputs = interopTools pkgs;
-              TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
-              TEST_CIFRAD = "${cifra}/bin/cifrad";
-              TEST_CIFRA = "${cifra}/bin/cifra";
-              TEST_SYNTHETIC = "${synthetic}/bin/synthetic";
-            }
-            ''
-              timeout 600 python -B ${./tests/interop}/test_durable.py --verbose
-              touch "$out"
-            '';
       });
 
       checks = forAllSystems (
@@ -162,7 +147,7 @@
           });
 
           # Each fuzz target for a short time, all at once. A runner of GitHub has four cores for the
-          # four targets. The gates of ADR 0008 ask for a long run.
+          # five targets. The gates of ADR 0008 ask for a long run.
           fuzz-smoke = cifra.overrideAttrs (old: {
             pname = "cifra-fuzz-smoke";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-fuzz ];
@@ -238,6 +223,21 @@
               }
               ''
                 python -B ${self}/tests/interop/test_store.py --verbose
+                touch "$out"
+              '';
+
+          # The daemon on a store of its own, with `cifra` beside it.
+          durable =
+            pkgs.runCommand "cifra-durable"
+              {
+                nativeBuildInputs = interopTools pkgs;
+                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
+                TEST_CIFRAD = "${cifra}/bin/cifrad";
+                TEST_CIFRA = "${cifra}/bin/cifra";
+                TEST_SYNTHETIC = "${synthetic}/bin/synthetic";
+              }
+              ''
+                timeout 600 python -B ${./tests/interop}/test_durable.py --verbose
                 touch "$out"
               '';
 

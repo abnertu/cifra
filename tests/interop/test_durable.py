@@ -6,6 +6,7 @@ real daemon and the real `cifra` with a store and a bus of its own.
 
 import os
 import resource
+import select
 import shutil
 import socket
 import subprocess
@@ -15,6 +16,7 @@ import unittest
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from pathlib import Path
 
 import store_reader
 import store_vectors
@@ -24,12 +26,14 @@ from harness import (
     IS_LOCKED,
     LIMITS_EXCEEDED,
     LOGIN,
+    NO_SUCH_OBJECT,
     PROPERTIES,
     ROOT,
     SECRET,
     SESSION,
     STORAGE,
     Client,
+    DaemonTest,
     RemoteError,
     Session,
 )
@@ -110,6 +114,11 @@ class LockedTest(DurableTest):
             ([self.found[2]],),
         )
         self.assertEqual(client.service("SearchItems", "a{ss}", {"number": "none"}), ([], []))
+        # One item has one path.
+        for name in ("01", "0", "99", "x"):
+            with self.refused(NO_SUCH_OBJECT):
+                client.get(f"{LOGIN}/{name}", "Item", "Label")
+
         for item in self.expected.items:
             self.assertEqual(
                 client.call(path_of(item), PROPERTIES, "GetAll", "s", f"{SECRET}.Item")[0],
@@ -152,13 +161,14 @@ class LockedTest(DurableTest):
         self.assertEqual(client.read(session, kept), b"in memory")
 
     def assert_the_clients_see_locked_items(self) -> None:
-        for command in (
-            ("secret-tool", "search", "--all", "application", "cifra"),
-            ("python", "-c", SECRET_STORAGE),
-        ):
-            result = run(*command)
-            self.assertEqual((result.returncode, result.stderr), (0, ""), command)
+        # secret-tool asks for the secret of each item, and prints the error of each one.
+        tool = run("secret-tool", "search", "--all", "application", "cifra")
+        self.assertEqual(tool.returncode, 0)
+        self.assertEqual(tool.stderr, "secret-tool: the collection is locked\n" * 10)
+        self.assertEqual(tool.stdout.count("label = \n"), 10)
 
+        result = run("python", "-c", SECRET_STORAGE)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(result.stdout, "10 {(True, '')}\n")
 
     def assert_open_view(self) -> None:
@@ -433,6 +443,8 @@ class ControlTest(DurableTest):
             slow = self.dial()
             slow.sendall(half)
             self.assertEqual(self.report()["daemon"].split()[0], "running")
+            # The slow connection is still open, so the report did not wait for its end.
+            self.assertEqual(select.select([slow], [], [], 0), ([], [], []))
             self.assertEqual(slow.recv(1), b"")
 
         self.assertAlmostEqual(time.monotonic() - start, 10, delta=2)
@@ -453,9 +465,82 @@ class ControlTest(DurableTest):
 
         self.assert_alive()
 
+    def test_idle_connections_only_delay_the_next_one(self) -> None:
+        # The daemon serves 16 connections at one time.
+        idle = [self.dial() for _ in range(17)]
+        start = time.monotonic()
+        self.assertEqual(self.report()["unlock"], "idle")
+        # The answer came after the idle connections ran into their limit of 5 s.
+        self.assertGreater(time.monotonic() - start, 4)
+        for connection in idle:
+            self.assertEqual(connection.recv(1), b"")
+
+        self.assert_alive()
+
+    def test_an_unlock_opens_no_directory_that_was_replaced(self) -> None:
+        # The daemon holds the first directory. The hash reads the one at the path.
+        self.store.rename(self.home / "moved")
+        shutil.copytree(self.home / "moved", self.store)
+        self.assertIn("changed", self.unlock(status=1))
+        self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", True))
+
     def test_the_socket_belongs_to_the_user(self) -> None:
         self.assertEqual(self.runtime_directory.stat().st_mode & 0o777, 0o700)
         self.assertEqual((self.runtime_directory / "control").stat().st_mode & 0o777, 0o600)
+
+
+class SilentDaemonTest(DaemonTest):
+    """`cifra` ends when the daemon does not answer."""
+
+    def setUp(self) -> None:
+        self.start_bus()
+        directory = Path(os.environ["XDG_RUNTIME_DIR"]) / "cifra"
+        directory.mkdir(mode=0o700)
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(self.listener.close)
+        self.listener.bind(str(directory / "control"))
+
+    def ask(self, *options: str) -> subprocess.CompletedProcess[str]:
+        """Run `cifra` with a time limit of its own."""
+        return subprocess.run(
+            [CIFRA, *options],
+            input="synthetic\n",
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    def assert_no_answer(self, result: subprocess.CompletedProcess[str]) -> None:
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+        self.assertIn("in time", result.stderr)
+
+    def test_a_status_ends_and_an_unlock_waits_for_its_hash(self) -> None:
+        self.listener.listen(8)
+        with ThreadPoolExecutor(3) as pool:
+            unlock = pool.submit(self.ask, "unlock")
+            # `unlock` first looks whether a daemon listens, before it asks for a password.
+            self.listener.accept()[0].close()
+            connection, _ = self.listener.accept()
+            start = time.monotonic()
+            others = [pool.submit(self.ask, command) for command in ("status", "lock")]
+            for other in others:
+                self.assert_no_answer(other.result())
+
+            # The highest cost of a key slot takes longer than any other answer.
+            time.sleep(max(0, start + 15 - time.monotonic()))
+            with connection:
+                connection.sendall(b"CFCT\x01\0\0\0\0\0")
+                result = unlock.result()
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_full_queue_ends_too(self) -> None:
+        self.listener.listen(0)
+        waiting = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(waiting.close)
+        waiting.connect(self.listener.getsockname())
+        self.assert_no_answer(self.ask("status"))
 
 
 class SlowHashTest(DurableTest):
@@ -577,6 +662,24 @@ class StatusTest(DurableTest):
         self.start()
         self.assertEqual(self.report()["other.collection"], "not served")
         self.assertEqual(self.client.get(ROOT, "Service", "Collections")[1], [LOGIN, SESSION])
+
+    def test_a_lack_of_memory_is_no_broken_file(self) -> None:
+        self.kill()
+        with (self.store / "login.collection").open("r+b") as file:
+            file.truncate(60 << 20)
+
+        limit = 50 << 20
+        result = subprocess.run(
+            [CIFRA, "status"],
+            preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (limit, limit)),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("Cannot allocate memory", result.stderr)
+        self.assertNotIn("refused", result.stdout)
 
     def test_a_report_without_a_daemon(self) -> None:
         self.kill()
