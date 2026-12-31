@@ -292,7 +292,8 @@
             python = interopPython pkgs;
           };
 
-          # The rules for the count of the gates, with recorded answers of GitHub and Nix.
+          # The rules for the count of the gates and for the date of the Arch packages, with recorded
+          # answers of GitHub, Nix and the archive.
           gates =
             pkgs.runCommand "cifra-gates"
               {
@@ -303,6 +304,7 @@
               }
               ''
                 python -B ${self}/tests/gates/test_gates.py --verbose
+                python -B ${self}/tests/gates/test_arch_pin.py --verbose
                 touch "$out"
               '';
 
