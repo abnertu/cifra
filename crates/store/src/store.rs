@@ -179,6 +179,23 @@ impl Unlocked {
     }
 }
 
+/// The first files of a store.
+struct NewStore {
+    keys: KeyFile,
+    login: Collection,
+}
+
+impl NewStore {
+    fn make(password: &Guarded, cost: Cost, time: u64) -> Result<Self, Error> {
+        let (keys, master) =
+            KeyFile::create(password, cost).map_err(|failure| Error::of_file("keys", failure))?;
+        let login = Collection::create("login", "Login", keys.store_id(), &master, time)
+            .map_err(|failure| Error::of_file("login.collection", failure))?;
+
+        Ok(Self { keys, login })
+    }
+}
+
 /// The directory of a store.
 pub struct Store {
     files: Box<dyn Vfs>,
@@ -193,22 +210,33 @@ impl Store {
     /// leaves it as it was. Each error of a write.
     pub fn create(path: &Path, password: &Guarded, cost: Cost, time: u64) -> Result<Self, Error> {
         // The hash comes first. A system without the memory for it then keeps no directory.
-        let (keys, master) =
-            KeyFile::create(password, cost).map_err(|failure| Error::of_file("keys", failure))?;
-        let mut login = Collection::create("login", "Login", keys.store_id(), &master, time)
-            .map_err(|failure| Error::of_file("login.collection", failure))?;
+        let new = NewStore::make(password, cost, time)?;
         make_directory(path)?;
         let store = Self::open(path)?;
-        // The first look keeps the lock file out of a directory that has other files. The
-        // second one sees what another `init` did before this one had the lock.
-        store.require_empty()?;
-        let _lock = store.lock()?;
-        store.require_empty()?;
-
-        store.write_collection_locked(&mut login)?;
-        store.write_keys(&keys)?;
+        store.fill_with(new)?;
 
         Ok(store)
+    }
+
+    /// Make a store in this directory, as [`Store::create`] does.
+    ///
+    /// # Errors
+    ///
+    /// `Error::NotEmpty`, and each error of a write.
+    pub fn fill(&self, password: &Guarded, cost: Cost, time: u64) -> Result<(), Error> {
+        self.fill_with(NewStore::make(password, cost, time)?)
+    }
+
+    fn fill_with(&self, NewStore { keys, mut login }: NewStore) -> Result<(), Error> {
+        // The first look keeps the lock file out of a directory that has other files. The
+        // second one sees what another `init` did before this one had the lock.
+        self.require_empty()?;
+        let _lock = self.lock()?;
+        self.require_empty()?;
+
+        self.write_collection_locked(&mut login)?;
+
+        self.write_keys(&keys)
     }
 
     /// Open the directory of a store. This reads no file.

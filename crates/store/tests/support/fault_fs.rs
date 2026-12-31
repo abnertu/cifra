@@ -1,0 +1,386 @@
+//! A file system in memory that knows what a power loss keeps.
+//!
+//! It gives only what POSIX promises. A name keeps its old or its new entry on its own until a
+//! sync of the directory. The bytes of a file are safe only after its sync.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use cifra_store::vfs::{Found, NewFile, Stamp, Vfs};
+use rustix::io::Errno;
+
+/// The names of a directory with the bytes of their files.
+pub type Files = BTreeMap<String, Vec<u8>>;
+
+/// The names of a directory, each with the ID of its file. Two names can share one file.
+type Table = BTreeMap<String, usize>;
+
+#[derive(Clone)]
+struct File {
+    bytes: Arc<Vec<u8>>,
+    /// Whether a sync succeeded after the last write.
+    synced: bool,
+    /// Whether a sync failed. The system can then have dropped the bytes, and no later sync
+    /// brings them back, whatever it answers.
+    dropped: bool,
+    changed: i64,
+}
+
+/// The state of the disk between two calls.
+#[derive(Clone, Default)]
+pub struct Disk {
+    /// The files by their IDs.
+    files: Vec<File>,
+    /// The entries that a program sees.
+    live: Table,
+    /// The entries at the last sync of the directory.
+    durable: Table,
+    clock: i64,
+}
+
+impl Disk {
+    fn touch(&mut self, file: usize) {
+        self.clock += 1;
+        self.files[file].changed = self.clock;
+    }
+
+    fn add(&mut self, bytes: Vec<u8>) -> usize {
+        self.files.push(File {
+            bytes: Arc::new(bytes),
+            synced: false,
+            dropped: false,
+            changed: 0,
+        });
+        self.touch(self.files.len() - 1);
+
+        self.files.len() - 1
+    }
+
+    /// Each state that a power loss can leave now.
+    pub fn after_power_loss(&self) -> BTreeSet<Files> {
+        let names: BTreeSet<_> = self.live.keys().chain(self.durable.keys()).collect();
+        let mut states = BTreeSet::from([Files::new()]);
+        for name in names {
+            let mut entries = BTreeSet::new();
+            for entry in [self.durable.get(name), self.live.get(name)] {
+                match entry {
+                    Some(file) => entries.extend(self.files[*file].torn().into_iter().map(Some)),
+                    None => {
+                        entries.insert(None);
+                    }
+                }
+            }
+
+            states = states
+                .iter()
+                .flat_map(|state| {
+                    entries.iter().map(|entry| {
+                        let mut state = state.clone();
+                        if let Some(bytes) = entry {
+                            state.insert(name.clone(), bytes.clone());
+                        }
+
+                        state
+                    })
+                })
+                .collect();
+        }
+
+        states
+    }
+
+    /// The files as a program sees them.
+    pub fn files(&self) -> Files {
+        self.live
+            .iter()
+            .map(|(name, file)| (name.clone(), self.files[*file].bytes.to_vec()))
+            .collect()
+    }
+}
+
+impl File {
+    /// The bytes that a power loss can leave.
+    fn torn(&self) -> BTreeSet<Vec<u8>> {
+        let whole = self.bytes.to_vec();
+        if self.synced {
+            return BTreeSet::from([whole]);
+        }
+
+        let half = whole[..whole.len() / 2].to_vec();
+        let mut changed = whole.clone();
+        if let Some(byte) = changed.last_mut() {
+            *byte ^= 1;
+        }
+
+        BTreeSet::from([Vec::new(), half, changed, whole])
+    }
+}
+
+/// How the calls fail. The number is the place of the first failed call, from 0.
+#[derive(Clone, Copy, Debug)]
+pub enum Fault {
+    /// One call fails.
+    Once(usize, Errno),
+    /// Each call from this one on fails, as on a full or dead disk.
+    From(usize, Errno),
+    /// A write takes half of its bytes, and the next write gives this error or takes the rest.
+    Short(usize, Option<Errno>),
+}
+
+#[derive(Default)]
+struct State {
+    disk: Disk,
+    /// The disk before each call.
+    before: Vec<Disk>,
+    fault: Option<Fault>,
+    /// Each call that failed, in order.
+    failed: Vec<(&'static str, Errno)>,
+    /// The names that are a symbolic link.
+    links: BTreeSet<String>,
+    /// The names whose read ends early.
+    cut: BTreeSet<String>,
+    moved: bool,
+}
+
+impl State {
+    /// Count a call. Fails when it is its turn.
+    fn call(&mut self, name: &'static str) -> Result<(), Errno> {
+        let place = self.before.len();
+        self.before.push(self.disk.clone());
+        let error = match self.fault {
+            Some(Fault::Once(at, error)) if at == place => error,
+            Some(Fault::From(at, error)) if at <= place => error,
+            Some(Fault::Short(at, Some(error))) if at + 1 == place && name == "write" => error,
+            _ => return Ok(()),
+        };
+        self.failed.push((name, error));
+
+        Err(error)
+    }
+}
+
+/// The directory for the store. Each clone is the same directory.
+#[derive(Clone, Default)]
+pub struct FaultFs(Arc<Mutex<State>>);
+
+// Two test programs share this file, and each one uses a part of it.
+#[allow(dead_code)]
+impl FaultFs {
+    /// A directory whose files are all durable.
+    pub fn with(files: &Files) -> Self {
+        let directory = Self::default();
+        for (name, bytes) in files {
+            directory.put(name, bytes);
+        }
+
+        directory
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap()
+    }
+
+    /// Forget the calls so far, and fail as `fault` says from now on.
+    pub fn arm(&self, fault: Option<Fault>) {
+        let mut state = self.state();
+        state.before.clear();
+        state.failed.clear();
+        state.fault = fault;
+    }
+
+    /// The disk before each call since the last [`FaultFs::arm`].
+    pub fn before_each_call(&self) -> Vec<Disk> {
+        self.state().before.clone()
+    }
+
+    /// Each call that failed, and its error.
+    pub fn failed(&self) -> Vec<(&'static str, Errno)> {
+        self.state().failed.clone()
+    }
+
+    pub fn disk(&self) -> Disk {
+        self.state().disk.clone()
+    }
+
+    pub fn files(&self) -> Files {
+        self.disk().files()
+    }
+
+    /// Another program puts a file there with a rename.
+    pub fn put(&self, name: &str, bytes: &[u8]) {
+        let mut state = self.state();
+        let disk = &mut state.disk;
+        let file = disk.add(bytes.to_vec());
+        disk.files[file].synced = true;
+        disk.live.insert(name.to_owned(), file);
+        disk.durable = disk.live.clone();
+        state.links.remove(name);
+        state.cut.remove(name);
+    }
+
+    /// Another program writes into the file.
+    pub fn edit(&self, name: &str, change: impl FnOnce(&mut Vec<u8>)) {
+        self.decay(name, change);
+        let mut state = self.state();
+        let file = state.disk.live[name];
+        state.disk.touch(file);
+    }
+
+    /// The disk changes the bytes, and no program does.
+    pub fn decay(&self, name: &str, change: impl FnOnce(&mut Vec<u8>)) {
+        let mut state = self.state();
+        let file = state.disk.live[name];
+        change(Arc::make_mut(&mut state.disk.files[file].bytes));
+    }
+
+    /// The disk gives only the first half of the file.
+    pub fn cut_read(&self, name: &str) {
+        self.state().cut.insert(name.to_owned());
+    }
+
+    /// Another program removes a file.
+    pub fn remove(&self, name: &str) {
+        let disk = &mut self.state().disk;
+        disk.live.remove(name);
+        disk.durable = disk.live.clone();
+    }
+
+    /// Another program puts a symbolic link there.
+    pub fn link(&self, name: &str) {
+        self.state().links.insert(name.to_owned());
+    }
+
+    /// Another program gives the path to another directory.
+    pub fn move_away(&self) {
+        self.state().moved = true;
+    }
+}
+
+impl Vfs for FaultFs {
+    fn read(&self, name: &str, cap: usize) -> Result<Option<Found>, Errno> {
+        let mut state = self.state();
+        let error = state.call("read").err();
+        if state.links.contains(name) {
+            return Ok(Some(Found::Other));
+        }
+
+        // A bad block is behind an open that works. Each other error comes from the open.
+        if let Some(error) = error
+            && error != Errno::IO
+        {
+            return Err(error);
+        }
+
+        let Some(file) = state.disk.live.get(name) else {
+            return error.map_or(Ok(None), Err);
+        };
+        let content = &state.disk.files[*file];
+        let end = if error.is_some() {
+            0
+        } else if state.cut.contains(name) {
+            content.bytes.len() / 2
+        } else {
+            content.bytes.len()
+        };
+
+        Ok(Some(Found::File {
+            stamp: Stamp {
+                inode: *file as u64,
+                size: content.bytes.len() as u64,
+                changed: (content.changed, 0),
+            },
+            bytes: content.bytes[..end.min(cap)].to_vec(),
+            error,
+        }))
+    }
+
+    fn create(&self, name: &str) -> Result<Box<dyn NewFile>, Errno> {
+        let mut state = self.state();
+        state.call("create")?;
+        if state.disk.live.contains_key(name) {
+            return Err(Errno::EXIST);
+        }
+
+        let file = state.disk.add(Vec::new());
+        state.disk.live.insert(name.to_owned(), file);
+
+        Ok(Box::new(Handle {
+            directory: self.clone(),
+            file,
+        }))
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<(), Errno> {
+        let mut state = self.state();
+        state.call("rename")?;
+        let file = state.disk.live.remove(from).ok_or(Errno::NOENT)?;
+        state.disk.live.insert(to.to_owned(), file);
+        state.disk.touch(file);
+
+        Ok(())
+    }
+
+    fn unlink(&self, name: &str) -> Result<(), Errno> {
+        let mut state = self.state();
+        state.call("unlink")?;
+
+        state.disk.live.remove(name).map(drop).ok_or(Errno::NOENT)
+    }
+
+    fn sync_directory(&self) -> Result<(), Errno> {
+        let mut state = self.state();
+        state.call("sync directory")?;
+        state.disk.durable = state.disk.live.clone();
+
+        Ok(())
+    }
+
+    fn list(&self) -> Result<Vec<Vec<u8>>, Errno> {
+        let mut state = self.state();
+        state.call("list")?;
+
+        Ok(state
+            .disk
+            .live
+            .keys()
+            .map(|name| name.clone().into_bytes())
+            .collect())
+    }
+
+    fn lock(&self) -> Result<Box<dyn Send>, Errno> {
+        Ok(Box::new(()))
+    }
+}
+
+struct Handle {
+    directory: FaultFs,
+    file: usize,
+}
+
+impl NewFile for Handle {
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Errno> {
+        let mut state = self.directory.state();
+        let place = state.before.len();
+        state.call("write")?;
+        let count = match state.fault {
+            Some(Fault::Short(at, _)) if at == place => bytes.len() / 2,
+            _ => bytes.len(),
+        };
+        let file = &mut state.disk.files[self.file];
+        Arc::make_mut(&mut file.bytes).extend(&bytes[..count]);
+        file.synced = false;
+        state.disk.touch(self.file);
+
+        Ok(count)
+    }
+
+    fn sync(&mut self) -> Result<(), Errno> {
+        let mut state = self.directory.state();
+        let result = state.call("sync");
+        let file = &mut state.disk.files[self.file];
+        file.dropped |= result.is_err();
+        file.synced = !file.dropped;
+
+        result
+    }
+}
