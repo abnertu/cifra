@@ -63,7 +63,7 @@ A password goes from guarded memory to the socket, and from the socket to guarde
   - The daemon drops an `unlock-login` that waits when its client closes the connection. After 20 seconds, the limit of the helper, it answers 4. In both cases, it wipes the password at once.
   - Each other request with a password answers 4, and its client can ask again.
 - **`unlock`** of an open keyring checks the password and changes nothing. The collection in memory can be better than a decayed file.
-- **`unlock-login`** trusts the client that this is the password of the login. A program of the same user can lie, and the open keyring gives it each secret anyway.
+- **`unlock-login`** trusts the client that this is the password of the login. A program of the same user can lie. The open keyring gives it each secret anyway, but the lie can also [remove the password of the login](#when-no-known-password-opens-the-keyring).
   - An empty directory gets a store with this password. So does one with only the rest of a creation that stopped before its key file.
   - When the password opens a slot, the keyring opens. The daemon then removes each other slot and [repairs the pair](durability.md#the-passwords-of-the-key-file). A fault of this stops no unlock, and `status` shows it.
   - When no slot opens, an open keyring adds the password. A locked one answers 9.
@@ -119,7 +119,25 @@ An exit would make systemd start the daemon again for each client that waits. So
 
 The next unlock of the screen removes the old password from the store.
 
-If nobody knows the old password, such as after a reset by root:
+### When no known password opens the keyring
+
+There are two causes:
+
+- Nobody knows the old password, such as after a reset by root.
+- A program of the same user sent `unlock-login` two times to the open keyring, with a password of its own. The first request adds that password, and the second one removes each other one. An unlock of the screen adds the password of the login again only while the keyring is still open.
+
+An older copy of `keys`, such as one from a backup, opens the present store with the password of that time. A password change keeps the master key.
+
+1. Stop the daemon. For the units, run `systemctl --user stop cifra.socket cifra.service`.
+2. Copy the whole directory of the store to another place.
+3. Put the older `keys` into the directory under both names, `keys` and `keys.copy`.
+4. Run `cifra verify` with the password of that time.
+5. Start the daemon. For the units, run `systemctl --user start cifra.socket`.
+6. When that password is not the present one of the login, run `cifra repair-password`.
+
+The program of the second cause can still read each secret of an open keyring. Remove it first, and change the secrets at their services.
+
+Without such a copy, the secrets stay closed. For an empty store:
 
 1. Move the directory of the store to another place. Do not delete it.
 2. Restart the daemon. For the units, run `systemctl --user restart cifra.socket`, which also makes the directory again.

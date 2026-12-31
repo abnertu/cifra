@@ -16,8 +16,17 @@ Only the package `fixture` has the units and the PAM files, and only test machin
 - Put the `auth` line only into the service of the lock screen.
 - Put the `password` line only into `passwd`. `login`, `sudo`, `su`, SSH and `system-auth` get no line.
 - Keep `optional` for both lines, and keep them after the check of the password. PAM then ignores the result of the helper.
-- Keep `requisite` for `pam_unix`. After a rejected password, `required` would let `pam_exec` ask for a password again and give that one to the helper.
+- Keep `requisite` for `pam_unix`, and the line of the helper after it. PAM then ends before the helper when the password is wrong.
+- Let no module between the two ask for another text, such as a one-time code. The helper gets the last text that was typed.
 - In a service that checks another account, such as `su`, the helper sends nothing ([Control socket](control-socket.md#the-helper-for-pam)).
+
+The daemon cannot check what the helper sends. An open keyring takes each unknown text as the new password of the login, and it is normally open behind a locked screen. With each of these stacks, a text that is not the password of the login opens the store. It opens the store on the disk until the next unlock with the right password, and a backup of that time for good:
+
+- `pam_unix` with `required`. After a rejected password, `pam_exec` then asks for a password again and gives that one to the helper.
+- The line of the helper before `pam_unix`.
+- A one-time code as the last text.
+
+`cifra status` shows this only as one more slot in the line `keys`.
 
 ### Arch Linux
 
