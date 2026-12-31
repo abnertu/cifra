@@ -68,6 +68,7 @@
             ./crates
             ./fuzz/Cargo.toml
             ./fuzz/fuzz_targets
+            ./tests/vectors
           ];
         };
     in

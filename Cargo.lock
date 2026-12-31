@@ -464,6 +464,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "operculum-store"
+version = "0.0.0"
+dependencies = [
+ "operculum-crypto",
+ "zeroize",
+]
+
+[[package]]
 name = "operculum-transport"
 version = "0.0.0"
 dependencies = [

@@ -1,0 +1,15 @@
+[package]
+name = "operculum-store"
+description = "The key file and the collection files of operculum"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+operculum-crypto.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
