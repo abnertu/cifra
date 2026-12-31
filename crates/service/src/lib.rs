@@ -17,7 +17,7 @@ mod waiting;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinSet;
 use zbus::Connection;
 use zbus::fdo::{DBusProxy, NameOwnerChangedStream};
@@ -33,6 +33,7 @@ pub use waiting::WaitingKeyring;
 use clients::Clients;
 use guard::GuardedServer;
 use interfaces::Context;
+use keyring::ItemId;
 use owner::{Change, Owner};
 
 /// The tasks behind the interfaces.
@@ -69,17 +70,31 @@ pub async fn serve(connection: &Connection) -> zbus::Result<(Tasks, Control)> {
 
     let mut tasks = JoinSet::new();
     tasks.spawn(owner_task);
-    tasks.spawn(announce(connection.clone(), changes));
+    let (readable, items) = mpsc::unbounded_channel();
+    tasks.spawn(announce(connection.clone(), changes, readable));
+    tasks.spawn(announce_items(connection.clone(), items));
     tasks.spawn(watch(departures, clients));
 
     Ok((Tasks(tasks), control))
 }
 
 /// Send a signal for each change, in the order of the changes.
-async fn announce(connection: Connection, mut changes: UnboundedReceiver<Change>) {
+async fn announce(
+    connection: Connection,
+    mut changes: UnboundedReceiver<Change>,
+    readable: UnboundedSender<Vec<ItemId>>,
+) {
     while let Some(change) = changes.recv().await {
         // Only the end of the bus stops a signal, and `watch` ends then too.
-        let _ = interfaces::emit(&connection, change).await;
+        let _ = interfaces::emit(&connection, change, &readable).await;
+    }
+}
+
+/// Send the signals of the items after an unlock. They take a while, so each other change goes past
+/// them. A client reads the item at each signal, so a late one does no harm.
+async fn announce_items(connection: Connection, mut readable: UnboundedReceiver<Vec<ItemId>>) {
+    while let Some(items) = readable.recv().await {
+        let _ = interfaces::tell_items(&connection, &items).await;
     }
 }
 

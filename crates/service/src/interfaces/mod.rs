@@ -11,10 +11,12 @@ mod session;
 
 use std::mem;
 use std::sync::Arc;
+use std::time::Duration;
 
 use cifra_store::Secret;
 use cifra_transport::Transport;
 use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc::UnboundedSender;
 use zbus::fdo::DBusProxy;
 use zbus::message::Header;
 use zbus::names::{BusName, UniqueName};
@@ -32,7 +34,7 @@ use session::Session;
 use crate::clients::Clients;
 use crate::error::Error;
 use crate::guard::GuardedServer;
-use crate::keyring::Attributes;
+use crate::keyring::{Attributes, ItemId};
 use crate::owner::{Change, Owner};
 use crate::path;
 
@@ -79,8 +81,33 @@ pub async fn serve(server: &GuardedServer<'_>, context: Context) -> zbus::Result
     server.below(path::PROMPTS, Prompt(context), None).await
 }
 
-/// Send the signal of a change.
-pub async fn emit(connection: &Connection, change: Change) -> zbus::Result<()> {
+/// The signals of an unlock come in groups of this size, with a pause after each group. libsecret
+/// answers each signal with a call, and the bus limits the calls that wait for an answer. Above the
+/// limit, a client keeps an empty label.
+const BURST: usize = 16;
+const PAUSE: Duration = Duration::from_millis(5);
+
+/// Tell the clients to read each of these items again.
+pub async fn tell_items(connection: &Connection, items: &[ItemId]) -> zbus::Result<()> {
+    for some in items.chunks(BURST) {
+        for id in some {
+            let parent = path::child(path::COLLECTIONS, &id.collection);
+            let emitter = SignalEmitter::new(connection, parent)?;
+            Collection::item_changed(&emitter, path::item(id).into()).await?;
+        }
+
+        tokio::time::sleep(PAUSE).await;
+    }
+
+    Ok(())
+}
+
+/// Send the signal of a change. The items of an unlock go to `readable`.
+pub async fn emit(
+    connection: &Connection,
+    change: Change,
+    readable: &UnboundedSender<Vec<ItemId>>,
+) -> zbus::Result<()> {
     match &change {
         Change::Collection(name) | Change::Served(name) | Change::Stopped(name) => {
             let emitter = SignalEmitter::new(connection, path::ROOT)?;
@@ -100,6 +127,12 @@ pub async fn emit(connection: &Connection, change: Change) -> zbus::Result<()> {
             let emitter = SignalEmitter::new(connection, path::child(path::PROMPTS, prompt))?;
 
             prompt::complete(emitter, client.inner().clone().into(), opened.clone()).await
+        }
+        Change::Readable(items) => {
+            // The receiver ends only with the daemon, and then nobody listens.
+            let _ = readable.send(items.clone());
+
+            Ok(())
         }
         Change::Created(id) | Change::Changed(id) | Change::Deleted(id) => {
             let parent = path::child(path::COLLECTIONS, &id.collection);

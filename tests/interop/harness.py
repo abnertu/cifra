@@ -220,12 +220,17 @@ class Client:
         return session.open(self.item(item, "GetSecret", "o", session.path)[0])
 
     @contextmanager
-    def signals(self, interface: str, member: str) -> Iterator[deque[Any]]:
-        """Collect the signals with this name that arrive in the block."""
+    def signals(
+        self, interface: str, member: str, queue: deque[Any] | None = None
+    ) -> Iterator[deque[Any]]:
+        """Collect the signals with this name that arrive in the block.
+
+        Two names with one queue keep the order between them.
+        """
         rule = MatchRule(type="signal", interface=f"{SECRET}.{interface}", member=member)
         self.connection.send_and_get_reply(message_bus.AddMatch(rule), timeout=10)
-        with self.connection.filter(rule) as queue:
-            yield queue
+        with self.connection.filter(rule, queue=queue) as found:
+            yield found
 
     def next_signal(self, queue: deque[Any]) -> tuple[str, tuple[Any, ...]]:
         """The path and the body of the next signal."""
@@ -241,6 +246,8 @@ class DaemonTest(unittest.TestCase):
     runtime = "runtime"
     # The socket of the bus below the runtime directory.
     socket = "private-bus"
+    # The directory for the temporary home. `None` is the one of the system.
+    place: str | None = None
     # The daemon under test.
     command = DAEMON
 
@@ -252,7 +259,7 @@ class DaemonTest(unittest.TestCase):
 
     def start_bus(self) -> None:
         """Start a bus in a temporary home and point the environment to it."""
-        temporary = tempfile.TemporaryDirectory()
+        temporary = tempfile.TemporaryDirectory(dir=self.place)
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name)
         runtime = self.home / self.runtime

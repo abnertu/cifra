@@ -12,7 +12,8 @@ use crate::clients::Clients;
 use crate::control::{Ended, Gate};
 use crate::error::Error;
 use crate::keyring::{
-    Act, Applied, Edit, ItemId, Keyring, NewItem, OpenFault, Proof, Refusal, StorageFault, Stored,
+    Act, Applied, Attributes, Edit, ItemId, Keyring, NewItem, OpenFault, Proof, Refusal,
+    StorageFault, Stored,
 };
 use crate::path;
 
@@ -35,6 +36,8 @@ pub enum Change {
     Changed(ItemId),
     /// The end of an item.
     Deleted(ItemId),
+    /// The labels and the attributes of these items after an unlock.
+    Readable(Vec<ItemId>),
     /// The end of a prompt, with the objects that are open now. Without one, it is dismissed.
     Unlocked {
         client: OwnedUniqueName,
@@ -148,18 +151,31 @@ impl Owned {
         }
 
         for (name, locked) in &after {
-            if !*locked && find(before, name) != Some(false) {
-                self.is_wait_told = false;
-            }
-
             match find(before, name) {
-                None => self.announce(Change::Served(name.clone())),
+                None => {
+                    self.announce(Change::Served(name.clone()));
+                    // libsecret keeps a collection that went away, and reads it again at this signal.
+                    self.announce(Change::Collection(name.clone()));
+                }
                 Some(old) if old != *locked => self.announce(Change::Collection(name.clone())),
                 Some(_) => {}
             }
         }
 
         self.end_prompts();
+
+        // libsecret has no other way to read the labels again: at a signal of the collection, it keeps
+        // the items that it has. A client that waits goes first, because these signals take a while.
+        for (name, _) in after.iter().filter(|(_, locked)| !locked) {
+            if find(before, name) == Some(false) {
+                continue;
+            }
+
+            self.is_wait_told = false;
+            if let Ok(items) = self.keyring.search(name, &Attributes::new()) {
+                self.announce(Change::Readable(items));
+            }
+        }
     }
 
     /// The collection at `object`, or the collection of the item there.

@@ -57,7 +57,7 @@ An item was deleted.
 
 ### Collection.ItemChanged
 
-The label, the attributes or the secret of an item changed.
+The label, the attributes or the secret of an item changed. An unlock sends it for each item, because a client can read the label again.
 
 | Argument | Type |
 | -------- | ---- |

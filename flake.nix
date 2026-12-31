@@ -54,6 +54,16 @@
         pkgs.strace
         pkgs.systemd
         pkgs.util-linux
+        # Python with libsecret itself. The library `secretstorage` has its own client.
+        (pkgs.writeShellScriptBin "gi-python" ''
+          GI_TYPELIB_PATH=${
+            pkgs.lib.makeSearchPathOutput "out" "lib/girepository-1.0" [
+              pkgs.glib
+              pkgs.gobject-introspection-unwrapped
+              pkgs.libsecret
+            ]
+          } exec ${pkgs.python3.withPackages (python: [ python.pygobject3 ])}/bin/python3 "$@"
+        '')
       ];
 
       # The tests of the daemon and the kill loop. A change to a document then runs none of them.

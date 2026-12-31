@@ -21,7 +21,6 @@ zbus.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["time"] }
 zbus = { workspace = true, features = ["p2p"] }
 
 [lints]

@@ -28,6 +28,6 @@ A collection whose file is refused answers a storage error for each call. An emp
 
 ## Consequences
 
-- A client that keeps the empty label of a locked item shows it until its next read. An unlock sends one signal for the collection, and none for each item.
+- A client can keep the empty label of a locked item. An unlock sends `ItemChanged` for each item, so that libsecret reads it again ([ADR 0018](0018-a-signal-for-each-item.md)).
 - Nothing authenticates the view of a locked collection. The unlock checks it.
 - A file that decays while the keyring is locked cannot be healed, because the memory holds no copy.

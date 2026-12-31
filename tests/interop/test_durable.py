@@ -17,11 +17,13 @@ import sys
 import threading
 import time
 import unittest
+from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import store_reader
 import store_vectors
@@ -357,6 +359,56 @@ print(item.unlock(), item.get_secret())
             self.client.call(prompt, f"{SECRET}.Prompt", "Prompt", "s", "")
             self.assertEqual(self.client.next_signal(completed), (prompt, (False, ("ao", [LOGIN]))))
 
+    def test_the_labels_after_an_unlock(self) -> None:
+        """libsecret keeps the empty label of a locked item until the signal of that item."""
+        items = [path_of(item) for item in self.read_login().items]
+        for path in items:
+            self.assertEqual(self.client.get(path, "Item", "Label"), ("s", ""))
+
+        with self.client.signals("Collection", "ItemChanged") as changed:
+            # No item changes with a wrong password or with a lock.
+            self.unlock(b"another", status=5)
+            order: deque[Any] = deque()
+            waiting = self.connect()
+            with (
+                waiting.signals("Prompt", "Completed", order),
+                waiting.signals("Collection", "ItemChanged", order),
+            ):
+                # A client that waits hears of its prompt before the item signals.
+                prompt = self.ask(waiting, LOGIN)
+                self.unlock()
+                self.assertEqual(waiting.next_signal(order)[0], prompt)
+                self.assertEqual(waiting.next_signal(order)[0], LOGIN)
+
+            signals = [self.client.next_signal(changed) for _ in items]
+            self.assertCountEqual(signals, [(LOGIN, (path,)) for path in items])
+            labels = {self.client.get(path, "Item", "Label")[1] for path in items}
+            self.assertIn("item 1", labels)
+
+            self.unlock()
+            self.cifra("lock")
+            self.client.service("ReadAlias", "s", "default")
+            self.assertEqual(list(changed), [])
+
+    def test_the_signals_after_a_repair(self) -> None:
+        """libsecret keeps a collection that went away, and reads it again at a change."""
+        items = [path_of(item) for item in self.read_login().items]
+        login = self.store / "login.collection"
+        good = login.read_bytes()
+        login.write_bytes(store_vectors.flip(good, 200))
+        self.unlock(status=6)
+        login.write_bytes(good)
+
+        with (
+            self.client.signals("Service", "CollectionChanged") as changed,
+            self.client.signals("Collection", "ItemChanged") as readable,
+        ):
+            self.unlock()
+
+            self.assertEqual(self.client.next_signal(changed), (ROOT, (LOGIN,)))
+            signals = [self.client.next_signal(readable) for _ in items]
+            self.assertCountEqual(signals, [(LOGIN, (path,)) for path in items])
+
     def test_a_client_that_leaves(self) -> None:
         leaving = self.connect()
         self.ask(leaving, LOGIN)
@@ -381,6 +433,77 @@ print(item.unlock(), item.get_secret())
             self.client.service("ReadAlias", "s", "default")
             waiting.service("ReadAlias", "s", "default")
             self.assertEqual(list(completed), [])
+
+
+class ManyItemsTest(DurableTest):
+    """The signals of an unlock with 1000 items, on a bus with a limit of 128 calls for a client."""
+
+    synthetic = False
+    # The creation of the items waits for the disk, and no part of this test does.
+    place = "/dev/shm"
+    count = 1000
+    # A program that looks at the items, and prints how many labels it has in the end.
+    labels = """
+import gi, time
+gi.require_version("Secret", "1")
+from gi.repository import GLib, Secret
+flags = Secret.ServiceFlags.OPEN_SESSION | Secret.ServiceFlags.LOAD_COLLECTIONS
+service = Secret.Service.get_sync(flags, None)
+(login,) = [found for found in service.get_collections() if found.get_label() == "Login"]
+items = login.get_items()
+print(sum(not item.get_label() for item in items), flush=True)
+context, end = GLib.MainContext.default(), time.monotonic() + 10
+while not all(item.get_label() for item in items) and time.monotonic() < end:
+    context.iteration(False) or time.sleep(0.001)
+print(sum(bool(item.get_label()) for item in items))
+"""
+
+    def prepare(self) -> None:
+        self.start()
+        self.unlock()
+        session = self.client.open_session()
+        start = time.monotonic()
+        for number in range(self.count):
+            self.client.create(session, f"label {number}", {}, b"synthetic")
+
+        print(f"{self.count} items in {time.monotonic() - start:.2f} s")
+        self.kill()
+
+    def test_an_unlock_with_many_items(self) -> None:
+        pipe = subprocess.PIPE
+        clients = [
+            subprocess.Popen(("gi-python", "-c", self.labels), stdout=pipe, stderr=pipe, text=True)
+            for _ in range(3)
+        ]
+        for client in clients:
+            self.addCleanup(client.communicate)
+            self.addCleanup(client.kill)
+            assert client.stdout
+            self.assertEqual(client.stdout.readline(), f"{self.count}\n")
+
+        _opened, prompt = self.client.service("Unlock", "ao", [LOGIN])
+        order: deque[Any] = deque()
+        with (
+            self.client.signals("Prompt", "Completed", order),
+            self.client.signals("Collection", "ItemChanged", order),
+            self.client.signals("Collection", "ItemCreated", order),
+            ThreadPoolExecutor(1) as pool,
+        ):
+            unlocked = pool.submit(self.unlock)
+            found = [self.client.next_signal(order)]
+            # A wait and a change that come now do not stand behind the signals of the items.
+            self.client.call(prompt, f"{SECRET}.Prompt", "Prompt", "s", "")
+            session = self.client.open_session()
+            created = self.client.create(session, "new", {}, b"synthetic")
+            found += [self.client.next_signal(order) for _ in range(self.count + 1)]
+            unlocked.result()
+
+        places = [[path for path, _ in found].index(prompt), found.index((LOGIN, (created,)))]
+        print(f"the places among {len(found)} signals: {places}")
+        self.assertLess(max(places), self.count)
+        for client in clients:
+            output, errors = client.communicate(timeout=20)
+            self.assertEqual(output, f"{self.count}\n", errors)
 
 
 class ChromiumTest(DurableTest):

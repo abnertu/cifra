@@ -22,7 +22,7 @@ To let the program go on, lock the screen and unlock it, or run `cifra unlock`. 
 - Electron on Hyprland takes the Secret Service only with `--password-store=gnome-libsecret`. Without this option, `safeStorage` reports that it has no encryption. Chromium needs no option.
 - Chromium gives each call 3 seconds. In a virtual machine with six busy processes, the first call to a daemon that did not run took 172 milliseconds.
 - Chromium 159 also asks the Secret portal for a key, and by default protects no data with it. With the flag `kSecretPortalKeyProviderUseForEncryption`, its data needs the program behind the portal.
-- Seahorse 47.0.1 shows items without a label after an unlock. Close it and open it again to see the labels.
+- Seahorse 47.0.1 shows no labels while the keyring is locked, and shows them after the unlock. The closed padlock at the collection stays until its next start.
 
 ## When the store has a fault
 
