@@ -388,8 +388,11 @@ class Run:
         with self.daemon() as daemon:
             self.cifra("unlock")
             self.compare()
+            # Both fail for a file of the history that is broken or above the current one.
             self.cifra("status")
             self.cifra("verify")
+            if self.ledger.done and not (self.store / "login.collection.prev").exists():
+                raise DifferenceError("no file has the generation before the last change")
 
             self.is_killed.clear()
             faults: list[Exception] = []
