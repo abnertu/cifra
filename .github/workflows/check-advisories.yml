@@ -11,6 +11,11 @@ on:
       - Cargo.lock
       - deny.toml
       - .github/workflows/check-advisories.yml
+  pull_request:
+    paths:
+      - Cargo.lock
+      - deny.toml
+      - .github/workflows/check-advisories.yml
   workflow_dispatch:
 
 permissions:
