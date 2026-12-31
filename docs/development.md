@@ -5,6 +5,7 @@
 - `just check` runs each check in the Nix sandbox. CI runs the same command.
 - `just advisories` compares the dependencies with the known faults of RustSec. A workflow runs it each day.
 - `just interop NAME` runs one file of `tests/interop/` against a debug build.
+- `just fuzz TARGET` runs one target of `fuzz/fuzz_targets/` until a finding. `just check` runs each target for 60 seconds.
 - `just fmt` formats each file. Run it in `nix develop`, or run `nix fmt`.
 
 ## Add a language or a tool

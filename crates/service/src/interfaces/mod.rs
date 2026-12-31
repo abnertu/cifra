@@ -30,7 +30,7 @@ use crate::owner::Owner;
 use crate::path;
 
 /// The `Secret` struct of the draft: the session, the parameters, the value and the type.
-type WireSecret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
+pub type WireSecret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
 
 /// What each interface works with.
 #[derive(Clone)]

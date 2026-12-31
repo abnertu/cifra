@@ -19,6 +19,7 @@ use zbus::fdo::{DBusProxy, NameOwnerChangedStream};
 use zbus::names::BusName;
 use zbus::object_server::SignalEmitter;
 
+pub use interfaces::WireSecret;
 pub use keyring::Keyring;
 pub use memory::MemoryKeyring;
 

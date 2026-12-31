@@ -26,6 +26,10 @@ interop name *options:
     cargo build
     TEST_DAEMON="{{ justfile_directory() }}/target/debug/operculumd --ephemeral" python3 -B tests/interop/test_{{ name }}.py {{ options }}
 
+# Run one fuzz target until a finding or Ctrl-C, such as `just fuzz transfer -max_total_time=60`. Run it in `nix develop`.
+fuzz name *options:
+    RUSTC_BOOTSTRAP=1 cargo fuzz run --sanitizer none {{ name }} -- {{ options }}
+
 # Compare the dependencies with the advisories of RustSec. It needs the network. Run it in `nix develop`.
 advisories:
     cargo deny check advisories

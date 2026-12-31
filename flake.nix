@@ -64,6 +64,8 @@
             ./Cargo.lock
             ./clippy.toml
             ./crates
+            ./fuzz/Cargo.toml
+            ./fuzz/fuzz_targets
           ];
         };
     in
@@ -114,6 +116,23 @@
               runHook preBuild
               cargo clippy --offline --workspace --all-targets -- --deny warnings
               runHook postBuild
+            '';
+            doCheck = false;
+            installPhase = ''touch "$out"'';
+          });
+
+          # Each fuzz target for a short time. The gates of ADR 0008 ask for a long run.
+          fuzz-smoke = operculum.overrideAttrs (old: {
+            pname = "operculum-fuzz-smoke";
+            nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-fuzz ];
+            # The instrumentation is an unstable option of the stable compiler.
+            RUSTC_BOOTSTRAP = 1;
+            buildPhase = ''
+              targets=$(cargo fuzz list)
+              test -n "$targets"
+              for target in $targets; do
+                cargo fuzz run --sanitizer none "$target" -- -max_total_time=60 -seed=1
+              done
             '';
             doCheck = false;
             installPhase = ''touch "$out"'';
@@ -188,6 +207,7 @@
             ++ sourceTools pkgs
             ++ [
               pkgs.cargo-deny
+              pkgs.cargo-fuzz
               pkgs.clippy
               pkgs.git-cliff
               pkgs.pyright

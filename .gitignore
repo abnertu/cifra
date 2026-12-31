@@ -1,4 +1,6 @@
 /target/
+/fuzz/artifacts/
+/fuzz/corpus/
 result
 result-*
 __pycache__/
