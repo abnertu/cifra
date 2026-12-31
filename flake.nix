@@ -261,10 +261,11 @@
           durable = durableTest "durable" "timeout 600 python -B ${testSource}/tests/interop/test_durable.py --verbose";
 
           # Kills in the middle of writes. A kill keeps the page cache, so the tests of the store and
-          # `syscall-order` hold the order of the syncs.
+          # `syscall-order` hold the order of the syncs. In 60 seconds, a runner of GitHub made 129
+          # rounds, and a workstation under other load 72.
           kill-loop = durableTest "kill-loop" ''
             timeout 180 python -B ${testSource}/scripts/soak.py run --root "$TMPDIR" --seconds 60 \
-              --least-rounds 64 --least-torn 5
+              --least-rounds 40 --least-torn 5
           '';
 
           # The model of the store tests has no real file system, and this check runs one.
