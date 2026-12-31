@@ -2,8 +2,13 @@
 
 use tokio::sync::{mpsc, oneshot};
 
+use cifra_store::Unlocked;
+
+use crate::control::{Ended, Gate};
 use crate::error::Error;
-use crate::keyring::{Edit, ItemId, Keyring, NewItem, Refusal, Stored};
+use crate::keyring::{
+    Applied, Edit, ItemId, Keyring, NewItem, OpenFault, Refusal, StorageFault, Stored,
+};
 
 /// The number of calls that wait before a further one waits for its place.
 const QUEUE: usize = 64;
@@ -14,6 +19,10 @@ type Job = Box<dyn FnOnce(&mut Owned) + Send>;
 pub enum Change {
     /// The label or the lock of a collection.
     Collection(String),
+    /// A collection that is served again.
+    Served(String),
+    /// A collection that a fault stopped.
+    Stopped(String),
     /// A new item.
     Created(ItemId),
     /// A part of an item.
@@ -27,6 +36,8 @@ pub struct Owned {
     keyring: Box<dyn Keyring>,
     /// It has no limit, so the owner never waits for the bus.
     changes: mpsc::UnboundedSender<Change>,
+    /// The number of times that a client asked for a lock.
+    locks: u64,
 }
 
 impl Owned {
@@ -35,23 +46,85 @@ impl Owned {
         &*self.keyring
     }
 
+    /// The number of locks so far. An unlock compares it before and after its hash.
+    pub fn locks(&self) -> u64 {
+        self.locks
+    }
+
     /// Lock a collection. Return whether it is locked now.
     pub fn lock(&mut self, collection: &str) -> Result<bool, Refusal> {
-        let before = self.keyring.collection(collection)?.locked;
-        let after = self.keyring.lock(collection)?;
-        if before != after {
-            self.announce(Change::Collection(collection.to_owned()));
+        let before = self.states();
+        let result = self.keyring.lock(collection);
+        // A stopped collection stays stopped, and an unlock that runs must not open it.
+        if matches!(result, Ok(true) | Err(Refusal::Storage(_))) {
+            self.locks = self.locks.saturating_add(1);
         }
 
-        Ok(after)
+        self.announce_states(&before);
+
+        result
+    }
+
+    /// Lock each collection that has a password.
+    pub fn lock_all(&mut self) {
+        self.locks = self.locks.saturating_add(1);
+        for collection in self.keyring.collections() {
+            // Only a stopped collection refuses, and it holds no key.
+            let _ = self.lock(&collection);
+        }
+    }
+
+    /// Open the keyring with the result of a password hash.
+    pub fn open(&mut self, hashed: Result<Unlocked, cifra_store::Error>) -> Result<(), OpenFault> {
+        let before = self.states();
+        let result = self.keyring.open(hashed);
+        self.announce_states(&before);
+
+        result
+    }
+
+    /// Each collection that is served, and whether it is locked.
+    fn states(&self) -> Vec<(String, bool)> {
+        self.keyring
+            .collections()
+            .into_iter()
+            .filter_map(|name| {
+                let locked = self.keyring.collection(&name).ok()?.locked;
+
+                Some((name, locked))
+            })
+            .collect()
+    }
+
+    /// Announce what a lock or an unlock changed.
+    fn announce_states(&self, before: &[(String, bool)]) {
+        let after = self.states();
+        let find = |states: &[(String, bool)], name: &str| {
+            states
+                .iter()
+                .find(|(known, _)| known == name)
+                .map(|(_, locked)| *locked)
+        };
+        for (name, _) in before {
+            if find(&after, name).is_none() {
+                self.announce(Change::Stopped(name.clone()));
+            }
+        }
+
+        for (name, locked) in &after {
+            match find(before, name) {
+                None => self.announce(Change::Served(name.clone())),
+                Some(old) if old != *locked => self.announce(Change::Collection(name.clone())),
+                Some(_) => {}
+            }
+        }
     }
 
     /// Set the label of a collection.
     pub fn rename(&mut self, collection: &str, label: String) -> Result<(), Refusal> {
-        self.keyring.rename(collection, label)?;
-        self.announce(Change::Collection(collection.to_owned()));
+        let applied = self.keyring.rename(collection, label)?;
 
-        Ok(())
+        self.finish(applied, |()| Change::Collection(collection.to_owned()))
     }
 
     /// Store an item, and return its place.
@@ -61,29 +134,46 @@ impl Owned {
         item: NewItem,
         replace: bool,
     ) -> Result<ItemId, Refusal> {
-        let (id, change) = match self.keyring.store(collection, item, replace)? {
-            Stored::Created(id) => (id.clone(), Change::Created(id)),
-            Stored::Replaced(id) => (id.clone(), Change::Changed(id)),
+        let stored = self.keyring.store(collection, item, replace)?;
+        let id = match &stored.value {
+            Stored::Created(id) | Stored::Replaced(id) => id.clone(),
         };
-        self.announce(change);
+        self.finish(stored, |stored| match stored {
+            Stored::Created(id) => Change::Created(id),
+            Stored::Replaced(id) => Change::Changed(id),
+        })?;
 
         Ok(id)
     }
 
     /// Change one part of an item.
     pub fn edit(&mut self, id: ItemId, edit: Edit) -> Result<(), Refusal> {
-        self.keyring.edit(&id, edit)?;
-        self.announce(Change::Changed(id));
+        let applied = self.keyring.edit(&id, edit)?;
 
-        Ok(())
+        self.finish(applied, |()| Change::Changed(id))
     }
 
     /// Remove an item.
     pub fn delete(&mut self, id: ItemId) -> Result<(), Refusal> {
-        self.keyring.delete(&id)?;
-        self.announce(Change::Deleted(id));
+        let applied = self.keyring.delete(&id)?;
 
-        Ok(())
+        self.finish(applied, |()| Change::Deleted(id))
+    }
+
+    /// Announce a change that is in place. Its client gets no success when a power loss can take
+    /// the change back.
+    fn finish<T>(
+        &self,
+        applied: Applied<T>,
+        change: impl FnOnce(T) -> Change,
+    ) -> Result<(), Refusal> {
+        self.announce(change(applied.value));
+
+        if applied.durable {
+            Ok(())
+        } else {
+            Err(Refusal::Storage(StorageFault::NotDurable))
+        }
     }
 
     fn announce(&self, change: Change) {
@@ -97,42 +187,58 @@ impl Owned {
 pub struct Owner(mpsc::Sender<Job>);
 
 impl Owner {
-    /// Give `keyring` to a task. Returns the way to it, its future and the changes that it makes.
-    pub fn new(
-        keyring: impl Keyring,
-    ) -> (
+    /// Make the task that owns a keyring. Returns the way to it, its future, the gate and the
+    /// changes that it makes.
+    ///
+    /// The task waits for its keyring at the gate, and each call waits behind it.
+    pub fn new() -> (
         Self,
         impl Future<Output = ()> + Send,
+        Gate,
         mpsc::UnboundedReceiver<Change>,
     ) {
         let (jobs, mut queue) = mpsc::channel::<Job>(QUEUE);
         let (changes, heard) = mpsc::unbounded_channel();
-        let mut owned = Owned {
-            keyring: Box::new(keyring),
-            changes,
-        };
+        let (gate, opened) = oneshot::channel();
         let task = async move {
+            let Ok(keyring) = opened.await else {
+                return;
+            };
+            let mut owned = Owned {
+                keyring,
+                changes,
+                locks: 0,
+            };
             while let Some(job) = queue.recv().await {
                 job(&mut owned);
             }
         };
 
-        (Self(jobs), task, heard)
+        (Self(jobs), task, gate, heard)
     }
 
     /// Send one message to the owner, and wait for its answer.
-    pub async fn ask<T: Send + 'static>(
+    pub async fn send<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&mut Owned) -> Result<T, Refusal> + Send + 'static,
-    ) -> Result<T, Error> {
+        job: impl FnOnce(&mut Owned) -> T + Send + 'static,
+    ) -> Result<T, Ended> {
         let (reply, answer) = oneshot::channel();
         let job: Job = Box::new(move |owned| {
             // A client that left waits for no answer.
             let _ = reply.send(job(owned));
         });
-        let ended = || Error::fault("the keyring ended");
-        self.0.send(job).await.map_err(|_| ended())?;
+        self.0.send(job).await.map_err(|_| Ended)?;
 
-        Ok(answer.await.map_err(|_| ended())??)
+        answer.await.map_err(|_| Ended)
+    }
+
+    /// Send one message of a call of the bus, and wait for its answer.
+    pub async fn ask<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Owned) -> Result<T, Refusal> + Send + 'static,
+    ) -> Result<T, Error> {
+        let result = self.send(job).await;
+
+        Ok(result.map_err(|Ended| Error::fault("the keyring ended"))??)
     }
 }

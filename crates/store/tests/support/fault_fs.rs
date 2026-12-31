@@ -38,6 +38,7 @@ pub struct Disk {
     clock: i64,
 }
 
+#[allow(dead_code)] // As for `Fault`.
 impl Disk {
     fn touch(&mut self, file: usize) {
         self.clock += 1;
@@ -98,6 +99,7 @@ impl Disk {
     }
 }
 
+#[allow(dead_code)] // As for `Fault`.
 impl File {
     fn stamp(&self, id: usize) -> Stamp {
         Stamp {
@@ -126,9 +128,12 @@ impl File {
 
 /// How the calls fail. The number is the place of the first failed call, from 0.
 #[derive(Clone, Copy, Debug)]
+#[allow(dead_code)] // Two test programs share this file, and each one uses a part of it.
 pub enum Fault {
     /// One call fails.
     Once(usize, Errno),
+    /// The next call with this name fails.
+    Next(&'static str, Errno),
     /// Each call from this one on fails, as on a full or dead disk.
     From(usize, Errno),
     /// A write takes half of its bytes, and the next write gives this error or takes the rest.
@@ -138,8 +143,8 @@ pub enum Fault {
 #[derive(Default)]
 struct State {
     disk: Disk,
-    /// The disk before each call.
-    before: Vec<Disk>,
+    /// The disk before each call, from the first `arm` on. A long run without one keeps none.
+    before: Option<Vec<Disk>>,
     fault: Option<Fault>,
     /// Each call that failed, in order.
     failed: Vec<(&'static str, Errno)>,
@@ -155,9 +160,17 @@ struct State {
 impl State {
     /// Count a call. Fails when it is its turn.
     fn call(&mut self, name: &'static str) -> Result<(), Errno> {
-        let place = self.before.len();
-        self.before.push(self.disk.clone());
+        let Some(before) = &mut self.before else {
+            return Ok(());
+        };
+        let place = before.len();
+        before.push(self.disk.clone());
         let error = match self.fault {
+            Some(Fault::Next(wanted, error)) if wanted == name => {
+                self.fault = None;
+
+                error
+            }
             Some(Fault::Once(at, error)) if at == place => error,
             Some(Fault::From(at, error)) if at <= place => error,
             Some(Fault::Short(at, Some(error))) if at + 1 == place && name == "write" => error,
@@ -173,8 +186,7 @@ impl State {
 #[derive(Clone, Default)]
 pub struct FaultFs(Arc<Mutex<State>>);
 
-// Two test programs share this file, and each one uses a part of it.
-#[allow(dead_code)]
+#[allow(dead_code)] // As for `Fault`.
 impl FaultFs {
     /// A directory whose files are all durable.
     pub fn with(files: &Files) -> Self {
@@ -193,14 +205,14 @@ impl FaultFs {
     /// Forget the calls so far, and fail as `fault` says from now on.
     pub fn arm(&self, fault: Option<Fault>) {
         let mut state = self.state();
-        state.before.clear();
+        state.before = Some(Vec::new());
         state.failed.clear();
         state.fault = fault;
     }
 
     /// The disk before each call since the last [`FaultFs::arm`].
     pub fn before_each_call(&self) -> Vec<Disk> {
-        self.state().before.clone()
+        self.state().before.clone().unwrap_or_default()
     }
 
     /// Each call that failed, and its error.
@@ -393,7 +405,7 @@ struct Handle {
 impl NewFile for Handle {
     fn write(&mut self, bytes: &[u8]) -> Result<usize, Errno> {
         let mut state = self.directory.state();
-        let place = state.before.len();
+        let place = state.before.as_ref().map_or(0, Vec::len);
         state.call("write")?;
         let count = match state.fault {
             Some(Fault::Short(at, _)) if at == place => bytes.len() / 2,

@@ -10,15 +10,18 @@ publish.workspace = true
 [dependencies]
 async-trait.workspace = true
 futures-util.workspace = true
+cifra-control.workspace = true
 cifra-crypto.workspace = true
 cifra-store.workspace = true
 cifra-transport.workspace = true
+rustix.workspace = true
 serde.workspace = true
 tokio.workspace = true
 zbus.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["time"] }
 zbus = { workspace = true, features = ["p2p"] }
 
 [lints]

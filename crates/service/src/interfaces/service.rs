@@ -66,7 +66,7 @@ impl Service {
             .0
             .owner
             .ask(move |owned| {
-                let Some(collection) = owned.keyring().alias(&alias) else {
+                let Some(collection) = owned.keyring().alias(&alias)? else {
                     return Ok(None);
                 };
 
@@ -83,6 +83,9 @@ impl Service {
     }
 
     /// Find the items of all collections that have each of the attributes.
+    ///
+    /// While a file of the store has a fault, the answer is `IOError` and no empty list. A client
+    /// would otherwise take the fault for a new keyring.
     #[zbus(out_args("unlocked", "locked"))]
     async fn search_items(
         &self,
@@ -92,6 +95,7 @@ impl Service {
             .owner
             .ask(move |owned| {
                 let keyring = owned.keyring();
+                keyring.ready()?;
                 let (mut unlocked, mut locked) = (Vec::new(), Vec::new());
                 for collection in keyring.collections() {
                     let found = keyring.search(&collection, &attributes)?;
@@ -175,7 +179,8 @@ impl Service {
 
     /// Return the secrets of several items, encoded for the session.
     ///
-    /// The answer leaves out a locked item, and also a path without an item.
+    /// The answer leaves out a locked item, and also a path without an item. While a file of the
+    /// store has a fault, the answer is `IOError`.
     #[zbus(out_args("secrets"))]
     async fn get_secrets(
         &self,
@@ -188,14 +193,19 @@ impl Service {
             .0
             .owner
             .ask(move |owned| {
-                let secrets = items.into_iter().filter_map(|item| {
-                    let id = path::parse_item(&item).ok()?;
-                    let secret = owned.keyring().secret(&id).ok()?;
+                let keyring = owned.keyring();
+                keyring.ready()?;
+                let mut secrets = Vec::new();
+                for item in items {
+                    match path::parse_item(&item).and_then(|id| keyring.secret(&id)) {
+                        Ok(secret) => secrets.push((item, secret)),
+                        Err(Refusal::IsLocked | Refusal::NoSuchObject) => {}
+                        // A lost secret must not look like a missing item.
+                        Err(refusal) => return Err(refusal),
+                    }
+                }
 
-                    Some((item, secret))
-                });
-
-                Ok(secrets.collect())
+                Ok(secrets)
             })
             .await?;
 
@@ -205,13 +215,14 @@ impl Service {
             .collect()
     }
 
-    /// Return the collection with the alias, or `/` when no collection has it.
+    /// Return the collection with the alias, or `/` when no collection has it. The answer is
+    /// `IOError` when a file of that collection has a fault.
     #[zbus(out_args("collection"))]
     async fn read_alias(&self, name: String) -> Result<OwnedObjectPath, Error> {
         let collection = self
             .0
             .owner
-            .ask(move |owned| Ok(owned.keyring().alias(&name)))
+            .ask(move |owned| owned.keyring().alias(&name))
             .await?;
 
         Ok(collection.map_or_else(path::none, |name| path::child(path::COLLECTIONS, &name)))
@@ -226,8 +237,8 @@ impl Service {
         Err(Error::not_supported("a change of an alias"))
     }
 
-    /// The paths of all collections.
-    #[zbus(property(emits_changed_signal = "const"))]
+    /// The paths of the collections. One whose file has a fault is not among them.
+    #[zbus(property(emits_changed_signal = "false"))]
     async fn collections(&self) -> Result<Vec<OwnedObjectPath>, Error> {
         let names = self
             .0
@@ -241,16 +252,16 @@ impl Service {
             .collect())
     }
 
-    /// A collection was created. The daemon creates none yet.
+    /// The daemon serves a collection again whose file had a fault. It creates none yet.
     #[zbus(signal)]
-    async fn collection_created(
+    pub async fn collection_created(
         emitter: &SignalEmitter<'_>,
         collection: ObjectPath<'_>,
     ) -> zbus::Result<()>;
 
-    /// A collection was deleted. The daemon deletes none yet.
+    /// The daemon stopped a collection, because its file has a fault. It deletes none yet.
     #[zbus(signal)]
-    async fn collection_deleted(
+    pub async fn collection_deleted(
         emitter: &SignalEmitter<'_>,
         collection: ObjectPath<'_>,
     ) -> zbus::Result<()>;

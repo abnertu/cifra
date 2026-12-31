@@ -233,6 +233,8 @@ The daemon cannot create another collection yet, and then answers `NotSupported`
 
 Find the items of all collections that have each of the attributes.
 
+While a file of the store has a fault, the answer is `IOError` and no empty list. A client would otherwise take the fault for a new keyring.
+
 | Argument     | Type    | Direction |
 | ------------ | ------- | --------- |
 | `attributes` | `a{ss}` | in        |
@@ -267,7 +269,7 @@ The collection `session` stays open. The answer leaves it out, and also a path w
 
 Return the secrets of several items, encoded for the session.
 
-The answer leaves out a locked item, and also a path without an item.
+The answer leaves out a locked item, and also a path without an item. While a file of the store has a fault, the answer is `IOError`.
 
 | Argument  | Type           | Direction |
 | --------- | -------------- | --------- |
@@ -277,7 +279,7 @@ The answer leaves out a locked item, and also a path without an item.
 
 ### Service.ReadAlias
 
-Return the collection with the alias, or `/` when no collection has it.
+Return the collection with the alias, or `/` when no collection has it. The answer is `IOError` when a file of that collection has a fault.
 
 | Argument     | Type | Direction |
 | ------------ | ---- | --------- |
@@ -295,7 +297,7 @@ Always answer `NotSupported`. The alias `default` belongs to the collection `log
 
 ### Service.CollectionCreated
 
-A collection was created. The daemon creates none yet.
+The daemon serves a collection again whose file had a fault. It creates none yet.
 
 | Argument     | Type |
 | ------------ | ---- |
@@ -303,7 +305,7 @@ A collection was created. The daemon creates none yet.
 
 ### Service.CollectionDeleted
 
-A collection was deleted. The daemon deletes none yet.
+The daemon stopped a collection, because its file has a fault. It deletes none yet.
 
 | Argument     | Type |
 | ------------ | ---- |
@@ -319,11 +321,11 @@ The label or the lock of a collection changed.
 
 ### Service.Collections
 
-The paths of all collections.
+The paths of the collections. One whose file has a fault is not among them.
 
 | Type | Access | EmitsChangedSignal |
 | ---- | ------ | ------------------ |
-| `ao` | read   | `const`            |
+| `ao` | read   | `false`            |
 
 ## Session
 

@@ -12,8 +12,8 @@ use rustix::io::Errno;
 use crate::error::Error;
 use crate::vfs::{Found, NewFile, RealFs, Stamp, Vfs};
 use crate::{
-    Change, Collection, CollectionFile, KeyFile, Reason, collection_file, envelope, key_file,
-    limits,
+    Change, Collection, CollectionFile, KeyFile, LockedView, Reason, collection_file, envelope,
+    key_file, limits,
 };
 
 const SUFFIX: &str = ".collection";
@@ -80,6 +80,36 @@ pub struct Report {
     pub file: String,
     /// What the check found.
     pub state: FileState,
+}
+
+impl Report {
+    /// The state in words. `good` is the word for a whole file.
+    #[must_use]
+    pub fn describe(&self, good: &str) -> String {
+        match self.state {
+            FileState::Whole { generation, count } => {
+                let unit = if self.file.ends_with(SUFFIX) {
+                    "item"
+                } else {
+                    "slot"
+                };
+
+                format!("{good} {}", numbers(generation, count, unit))
+            }
+            FileState::Same => "same".to_owned(),
+            FileState::Differs => "differs".to_owned(),
+            FileState::Missing => "missing".to_owned(),
+            FileState::Refused(reason) => format!("refused ({reason})"),
+        }
+    }
+}
+
+/// The numbers of a whole file in brackets, such as `(generation 2, 13 items)`.
+#[must_use]
+pub fn numbers(generation: u64, count: usize, unit: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+
+    format!("(generation {generation}, {count} {unit}{plural})")
 }
 
 /// One key file as it is on the disk.
@@ -244,23 +274,7 @@ impl Store {
     ///
     /// Only a failed call of the system. A refused file is in its report.
     pub fn check(&self) -> Result<Vec<Report>, Error> {
-        let pair = self.read_pair()?;
-        let states = |keys: FileState, copy: FileState| {
-            [(KeyFileName::Keys, keys), (KeyFileName::Copy, copy)].map(|(name, state)| Report {
-                file: name.as_str().to_owned(),
-                state,
-            })
-        };
-        let alone = |file: &Candidate| match file {
-            Candidate::Whole(file) => whole(file),
-            Candidate::Refused(reason) => FileState::Refused(*reason),
-            Candidate::Missing => FileState::Missing,
-        };
-        let unused = states(alone(&pair.keys), alone(&pair.copy));
-        let (mut reports, store_id) = match pair.choose() {
-            Ok(chosen) => (chosen.reports().into(), Some(*chosen.file.store_id())),
-            Err(_) => (Vec::from(unused), None),
-        };
+        let (mut reports, store_id) = self.check_keys()?;
         reports.extend(self.check_collections(|name, bytes| {
             let file = CollectionFile::parse(bytes)?;
             // Without a key file, nothing tells the ID of the store.
@@ -274,6 +288,71 @@ impl Store {
         })?);
 
         Ok(reports)
+    }
+
+    /// Run the checks without a key on both key files.
+    ///
+    /// # Errors
+    ///
+    /// Only a failed call of the system.
+    pub fn check_key_files(&self) -> Result<Vec<Report>, Error> {
+        Ok(self.check_keys()?.0)
+    }
+
+    /// The state of both key files, and the ID of the store when a reader can use one of them.
+    fn check_keys(&self) -> Result<(Vec<Report>, Option<[u8; 16]>), Error> {
+        let pair = self.read_pair()?;
+        let alone = |name: KeyFileName, file: &Candidate| Report {
+            file: name.as_str().to_owned(),
+            state: match file {
+                Candidate::Whole(file) => whole(file),
+                Candidate::Refused(reason) => FileState::Refused(*reason),
+                Candidate::Missing => FileState::Missing,
+            },
+        };
+        let unused = vec![
+            alone(KeyFileName::Keys, &pair.keys),
+            alone(KeyFileName::Copy, &pair.copy),
+        ];
+
+        Ok(match pair.choose() {
+            Ok(chosen) => (chosen.reports().into(), Some(*chosen.file.store_id())),
+            Err(_) => (unused, None),
+        })
+    }
+
+    /// The names of the files that belong to a store: the key files and each collection file.
+    /// Each unusual character is escaped.
+    ///
+    /// # Errors
+    ///
+    /// A failed call of the system.
+    pub fn file_names(&self) -> Result<Vec<String>, Error> {
+        let mut names: Vec<_> = self
+            .names()?
+            .into_iter()
+            .map(|name| name.escape_ascii().to_string())
+            .filter(|name| name == "keys" || name == "keys.copy" || name.ends_with(SUFFIX))
+            .collect();
+        names.sort_unstable();
+
+        Ok(names)
+    }
+
+    /// Read what a collection shows without a key.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Refused` and `Error::NoKeyFile` when no key file or not this collection is
+    /// usable, and `Error::Missing`.
+    pub fn view(&self, name: &str) -> Result<LockedView, Error> {
+        let keys = self.read_pair()?.choose()?.file;
+        let (file, bytes, _) = self.read_collection(name)?;
+        let refuse = |reason: Reason| Error::of_file(&file, reason);
+        let whole = CollectionFile::parse(&bytes).map_err(refuse)?;
+        whole.check_place(name, keys.store_id()).map_err(refuse)?;
+
+        Ok(whole.view())
     }
 
     /// Check each file as [`Store::check`] does, and open each part of each item.
@@ -324,9 +403,22 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// `Error::Invalid` for a name that no collection can have, `Error::Refused`, and
-    /// `Error::Io` for a missing file.
+    /// `Error::Invalid` for a name that no collection can have, `Error::Refused` and
+    /// `Error::Missing`.
     pub fn collection(&self, name: &str, unlocked: &Unlocked) -> Result<Collection, Error> {
+        let (file, bytes, stamp) = self.read_collection(name)?;
+        let keys = &unlocked.chosen.file;
+        let mut collection = CollectionFile::parse(&bytes)
+            .map_err(Into::into)
+            .and_then(|whole| whole.open(name, keys.store_id(), &unlocked.master))
+            .map_err(|failure| Error::of_file(&file, failure))?;
+        collection.set_source(stamp, keys.bytes());
+
+        Ok(collection)
+    }
+
+    /// The file name, the bytes and the stamp of a collection.
+    fn read_collection(&self, name: &str) -> Result<(String, Vec<u8>, Option<Stamp>), Error> {
         // Another name could lead out of the directory.
         if !collection_file::is_name(name) {
             return Err(Error::Invalid("no collection can have this name"));
@@ -334,24 +426,17 @@ impl Store {
 
         let file = format!("{name}{SUFFIX}");
         let mut stamp = None;
-        let bytes = self
-            .read_stamped(
-                &file,
-                collection_file::MAGIC,
-                limits::COLLECTION_FILE,
-                &mut stamp,
-            )?
-            .ok_or_else(|| Error::at("open the collection")(Errno::NOENT))?;
-        let keys = &unlocked.chosen.file;
-        let mut collection = bytes
-            .map_err(Into::into)
-            .and_then(|bytes| {
-                CollectionFile::parse(&bytes)?.open(name, keys.store_id(), &unlocked.master)
-            })
-            .map_err(|failure| Error::of_file(&file, failure))?;
-        collection.set_source(stamp, keys.bytes());
-
-        Ok(collection)
+        let bytes = self.read_stamped(
+            &file,
+            collection_file::MAGIC,
+            limits::COLLECTION_FILE,
+            &mut stamp,
+        )?;
+        match bytes {
+            Some(Ok(bytes)) => Ok((file, bytes, stamp)),
+            Some(Err(reason)) => Err(Error::of_file(&file, reason)),
+            None => Err(Error::Missing { file }),
+        }
     }
 
     /// The file ID of each collection that a reader accepts.
@@ -595,7 +680,7 @@ impl Held {
         old: &Guarded,
         new: &Guarded,
         cost: Cost,
-    ) -> Result<FileState, Error> {
+    ) -> Result<Report, Error> {
         self.replace_password(&self.unlock(old)?, new, cost)
     }
 
@@ -611,7 +696,7 @@ impl Held {
         unlocked: &Unlocked,
         new: &Guarded,
         cost: Cost,
-    ) -> Result<FileState, Error> {
+    ) -> Result<Report, Error> {
         let keys = unlocked
             .chosen
             .file
@@ -620,7 +705,10 @@ impl Held {
         self.read_unchanged(unlocked)?;
         self.write_keys(&keys)?;
 
-        Ok(whole(&keys))
+        Ok(Report {
+            file: "keys".to_owned(),
+            state: whole(&keys),
+        })
     }
 
     /// Make one change of a collection, and write it.
@@ -702,6 +790,17 @@ impl Held {
         collection.set_written(&bytes, stamp);
 
         Ok((healed, durable))
+    }
+
+    /// Refuse a key file that opened elsewhere, or that another program replaced since then.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Changed`, and a failed call of the system.
+    pub fn require_unlocked(&self, unlocked: &Unlocked) -> Result<(), Error> {
+        self.require_place()?;
+
+        self.require_key_file(unlocked.chosen.file.bytes())
     }
 
     /// Refuse a directory that is not at its path any more. Nobody would find a file in it.

@@ -16,6 +16,11 @@ pub enum Error {
         /// The rule.
         reason: Reason,
     },
+    /// The collection has no file.
+    Missing {
+        /// The name of the file.
+        file: String,
+    },
     /// `keys` is missing, and `keys.copy` cannot replace it.
     NoKeyFile,
     /// The system cannot read `keys` now, so no change may replace it.
@@ -83,6 +88,7 @@ impl fmt::Display for Error {
                 "{file}: refused (password): the password is wrong, or the file was changed"
             ),
             Self::Refused { file, reason } => write!(formatter, "{file}: refused ({reason})"),
+            Self::Missing { file } => write!(formatter, "{file}: missing"),
             Self::NoKeyFile => {
                 formatter.write_str("keys: missing, and keys.copy cannot replace it")
             }

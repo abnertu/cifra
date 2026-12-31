@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, panic};
 
 use cifra_crypto::{Cost, Guarded, memory_locked};
-use cifra_store::{Error, FileState, Held, Reason, Report, Store, Unlocked};
+use cifra_store::{Error, Held, Reason, Report, Store, Unlocked};
 use clap::{Args, Parser, Subcommand};
 use rustix::io::Errno;
 use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior, setrlimit};
@@ -125,7 +125,10 @@ impl Failure {
                         reason: Reason::Password,
                         ..
                     } => 5,
-                    Error::Refused { .. } | Error::NoKeyFile | Error::KeysUnreadable => 6,
+                    Error::Refused { .. }
+                    | Error::Missing { .. }
+                    | Error::NoKeyFile
+                    | Error::KeysUnreadable => 6,
                     _ => 1,
                 };
 
@@ -226,10 +229,7 @@ fn run(command: Command) -> Result<(), Failure> {
             drop(passwords);
             let keys = store.change_password(&old, &new, cost)?;
 
-            announce(&format!(
-                "changed the password: keys{}",
-                numbers(keys, "slots")
-            ));
+            announce(&format!("changed the password: {}", keys.describe("keys")));
 
             Ok(())
         }
@@ -292,18 +292,8 @@ fn explain(store: &Store, error: Error) -> Result<Failure, Failure> {
 /// Print one line for each file. Fails when one of them needs attention.
 fn report(reports: &[Report], good: &str) -> Result<(), Failure> {
     let mut lines = String::new();
-    for Report { file, state } in reports {
-        let state = match state {
-            FileState::Whole { .. } if file.ends_with(".collection") => {
-                format!("{good}{}", numbers(*state, "items"))
-            }
-            FileState::Whole { .. } => format!("{good}{}", numbers(*state, "slots")),
-            FileState::Same => "same".to_owned(),
-            FileState::Differs => "differs".to_owned(),
-            FileState::Missing => "missing".to_owned(),
-            FileState::Refused(reason) => format!("refused ({reason})"),
-        };
-        lines.extend([file, ": ", &state, "\n"]);
+    for report in reports {
+        lines.extend([&report.file, ": ", &report.describe(good), "\n"]);
     }
 
     print(&lines)?;
@@ -313,20 +303,6 @@ fn report(reports: &[Report], good: &str) -> Result<(), Failure> {
     } else {
         Err(Failure::Reported)
     }
-}
-
-/// The generation and the count of a whole file, in brackets.
-fn numbers(state: FileState, unit: &str) -> String {
-    let FileState::Whole { generation, count } = state else {
-        return String::new();
-    };
-    let unit = if count == 1 {
-        unit.trim_end_matches('s')
-    } else {
-        unit
-    };
-
-    format!(" (generation {generation}, {count} {unit})")
 }
 
 fn print(text: &str) -> Result<(), Failure> {

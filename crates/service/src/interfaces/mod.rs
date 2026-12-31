@@ -80,22 +80,27 @@ pub async fn serve(server: &GuardedServer<'_>, context: Context) -> zbus::Result
 
 /// Send the signal of a change.
 pub async fn emit(connection: &Connection, change: Change) -> zbus::Result<()> {
-    let id = match &change {
-        Change::Collection(name) => {
+    match &change {
+        Change::Collection(name) | Change::Served(name) | Change::Stopped(name) => {
             let emitter = SignalEmitter::new(connection, path::ROOT)?;
-            let collection = path::child(path::COLLECTIONS, name);
+            let collection = path::child(path::COLLECTIONS, name).into();
 
-            return Service::collection_changed(&emitter, collection.into()).await;
+            match change {
+                Change::Served(_) => Service::collection_created(&emitter, collection).await,
+                Change::Stopped(_) => Service::collection_deleted(&emitter, collection).await,
+                _ => Service::collection_changed(&emitter, collection).await,
+            }
         }
-        Change::Created(id) | Change::Changed(id) | Change::Deleted(id) => id,
-    };
-    let emitter = SignalEmitter::new(connection, path::child(path::COLLECTIONS, &id.collection))?;
-    let item = path::item(id).into();
-    match change {
-        Change::Created(_) => Collection::item_created(&emitter, item).await,
-        Change::Deleted(_) => Collection::item_deleted(&emitter, item).await,
-        Change::Changed(_) | Change::Collection(_) => {
-            Collection::item_changed(&emitter, item).await
+        Change::Created(id) | Change::Changed(id) | Change::Deleted(id) => {
+            let parent = path::child(path::COLLECTIONS, &id.collection);
+            let emitter = SignalEmitter::new(connection, parent)?;
+            let item = path::item(id).into();
+
+            match change {
+                Change::Created(_) => Collection::item_created(&emitter, item).await,
+                Change::Deleted(_) => Collection::item_deleted(&emitter, item).await,
+                _ => Collection::item_changed(&emitter, item).await,
+            }
         }
     }
 }

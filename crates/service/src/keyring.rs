@@ -3,7 +3,14 @@
 use std::collections::HashMap;
 use std::{fmt, io};
 
-use cifra_store::{Failure, Meta, Secret};
+use cifra_control::{Code, Report};
+use cifra_store::{Error, Failure, Meta, Secret, Unlocked};
+
+/// The collection that has the alias [`DEFAULT`].
+pub const LOGIN: &str = "login";
+
+/// The alias that a client uses when it names no collection.
+pub const DEFAULT: &str = "default";
 
 /// The lookup attributes of an item, by name.
 pub type Attributes = HashMap<String, String>;
@@ -175,18 +182,76 @@ pub enum Stored {
     Replaced(ItemId),
 }
 
+/// The value of a change, which is in place.
+pub struct Applied<T> {
+    /// What the change made.
+    pub value: T,
+    /// Whether it survives a power loss. Otherwise its client must hear an error.
+    pub durable: bool,
+}
+
+impl<T> Applied<T> {
+    /// A change of a keyring that has no disk.
+    pub fn in_memory(value: T) -> Self {
+        Self {
+            value,
+            durable: true,
+        }
+    }
+
+    /// Keep whether the change is durable, with another value.
+    pub fn map<U>(self, change: impl FnOnce(T) -> U) -> Applied<U> {
+        Applied {
+            value: change(self.value),
+            durable: self.durable,
+        }
+    }
+}
+
+/// Why an unlock opened nothing, for the client of the control socket.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OpenFault {
+    /// The code of the answer.
+    pub code: Code,
+    /// One line that names the fault.
+    pub text: String,
+}
+
+/// The state of a store. It holds no label, no attribute and no secret.
+pub struct StoreReport {
+    /// Whether the directory holds a store.
+    pub has_store: bool,
+    /// One line for each file and for the writes.
+    pub lines: Report,
+}
+
 /// A store of collections and items.
 ///
-/// Each change can also give `Refusal::Limit`, `Refusal::Invalid` or `Refusal::Storage`.
+/// Each change can also give `Refusal::Limit`, `Refusal::Invalid` or `Refusal::Storage`. After
+/// a refusal, the keyring is as before.
 ///
 /// One task owns it, so no operation runs beside another (ADR 0006). A panic in an
 /// operation ends the daemon.
 pub trait Keyring: Send + 'static {
-    /// The names of the collections.
+    /// Whether each collection is served. An answer about all collections would otherwise hide
+    /// the fault of one.
+    ///
+    /// # Errors
+    ///
+    /// `Refusal::Storage`.
+    fn ready(&self) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    /// The names of the collections that are served.
     fn collections(&self) -> Vec<String>;
 
     /// The collection with this alias.
-    fn alias(&self, alias: &str) -> Option<String>;
+    ///
+    /// # Errors
+    ///
+    /// `Refusal::Storage` when that collection is stopped.
+    fn alias(&self, alias: &str) -> Result<Option<String>, Refusal>;
 
     /// The open parts of a collection.
     ///
@@ -228,7 +293,7 @@ pub trait Keyring: Send + 'static {
     /// # Errors
     ///
     /// `Refusal::NoSuchObject`, or `Refusal::IsLocked`.
-    fn rename(&mut self, collection: &str, label: String) -> Result<(), Refusal>;
+    fn rename(&mut self, collection: &str, label: String) -> Result<Applied<()>, Refusal>;
 
     /// Store an item. With `replace`, it takes the place of an item that has exactly the same
     /// attributes.
@@ -236,19 +301,44 @@ pub trait Keyring: Send + 'static {
     /// # Errors
     ///
     /// `Refusal::NoSuchObject`, or `Refusal::IsLocked`.
-    fn store(&mut self, collection: &str, item: NewItem, replace: bool) -> Result<Stored, Refusal>;
+    fn store(
+        &mut self,
+        collection: &str,
+        item: NewItem,
+        replace: bool,
+    ) -> Result<Applied<Stored>, Refusal>;
 
     /// Change one part of an item.
     ///
     /// # Errors
     ///
     /// `Refusal::NoSuchObject`, or `Refusal::IsLocked`.
-    fn edit(&mut self, id: &ItemId, edit: Edit) -> Result<(), Refusal>;
+    fn edit(&mut self, id: &ItemId, edit: Edit) -> Result<Applied<()>, Refusal>;
 
     /// Remove an item.
     ///
     /// # Errors
     ///
     /// `Refusal::NoSuchObject`, or `Refusal::IsLocked`.
-    fn delete(&mut self, id: &ItemId) -> Result<(), Refusal>;
+    fn delete(&mut self, id: &ItemId) -> Result<Applied<()>, Refusal>;
+
+    /// Open the collections with the key file that a password opened, or take the reason why
+    /// none did.
+    ///
+    /// # Errors
+    ///
+    /// The code and the text for the client.
+    fn open(&mut self, hashed: Result<Unlocked, Error>) -> Result<(), OpenFault> {
+        drop(hashed);
+
+        Err(OpenFault {
+            code: Code::NoStore,
+            text: "no store: this keyring lives in memory".to_owned(),
+        })
+    }
+
+    /// The state of the store. `None` for a keyring without one.
+    fn report(&self) -> Option<StoreReport> {
+        None
+    }
 }

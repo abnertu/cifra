@@ -80,6 +80,8 @@
           src = rustSource;
           cargoLock.lockFile = ./Cargo.lock;
           buildInputs = [ pkgs.libsodium ];
+          # One test runs the service on a bus of its own.
+          nativeCheckInputs = [ pkgs.dbus ];
           # The tests of each crash point take half a minute on 16 threads. A test that hangs ends here.
           preCheck = ''
             export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="timeout 600"

@@ -146,10 +146,12 @@ name = "cifra-service"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "cifra-control",
  "cifra-crypto",
  "cifra-store",
  "cifra-transport",
  "futures-util",
+ "rustix",
  "serde",
  "tokio",
  "zbus",

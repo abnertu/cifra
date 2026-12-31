@@ -7,11 +7,9 @@ use cifra_crypto::SecretBytes;
 use cifra_store::{Meta, Secret, limits};
 
 use crate::keyring::{
-    Attributes, CollectionInfo, Edit, ItemId, ItemInfo, Keyring, NewItem, Refusal, Stored, pairs,
+    Applied, Attributes, CollectionInfo, DEFAULT, Edit, ItemId, ItemInfo, Keyring, LOGIN, NewItem,
+    Refusal, Stored, pairs,
 };
-
-/// The collection that has the alias `default`.
-const LOGIN: &str = "login";
 
 /// The collection for the items of one login session. It has the alias `session`, which
 /// libsecret uses.
@@ -21,7 +19,8 @@ const SESSION: &str = "session";
 ///
 /// It has no password, so nothing opens it again after a lock.
 pub struct MemoryKeyring {
-    login: Collection,
+    /// The keyring of the store has its own `login`.
+    login: Option<Collection>,
     session: Collection,
     /// The number of items that the keyring ever had.
     stored: u64,
@@ -88,7 +87,15 @@ impl MemoryKeyring {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            login: Collection::new("Login"),
+            login: Some(Collection::new("Login")),
+            ..Self::session()
+        }
+    }
+
+    /// A keyring with the empty collection `session` alone.
+    pub(crate) fn session() -> Self {
+        Self {
+            login: None,
             session: Collection::new("Session"),
             stored: 0,
         }
@@ -96,7 +103,7 @@ impl MemoryKeyring {
 
     fn find(&self, collection: &str) -> Result<&Collection, Refusal> {
         match collection {
-            LOGIN => Ok(&self.login),
+            LOGIN => self.login.as_ref().ok_or(Refusal::NoSuchObject),
             SESSION => Ok(&self.session),
             _ => Err(Refusal::NoSuchObject),
         }
@@ -112,7 +119,7 @@ impl MemoryKeyring {
     /// A collection that accepts a change.
     fn find_open(&mut self, collection: &str) -> Result<&mut Collection, Refusal> {
         let collection = match collection {
-            LOGIN => &mut self.login,
+            LOGIN => self.login.as_mut().ok_or(Refusal::NoSuchObject)?,
             SESSION => &mut self.session,
             _ => return Err(Refusal::NoSuchObject),
         };
@@ -133,15 +140,17 @@ impl Default for MemoryKeyring {
 
 impl Keyring for MemoryKeyring {
     fn collections(&self) -> Vec<String> {
-        vec![LOGIN.to_owned(), SESSION.to_owned()]
+        let login = self.login.iter().map(|_| LOGIN);
+
+        login.chain([SESSION]).map(str::to_owned).collect()
     }
 
-    fn alias(&self, alias: &str) -> Option<String> {
-        match alias {
-            "default" => Some(LOGIN.to_owned()),
-            "session" => Some(SESSION.to_owned()),
+    fn alias(&self, alias: &str) -> Result<Option<String>, Refusal> {
+        Ok(match alias {
+            DEFAULT => self.login.as_ref().map(|_| LOGIN.to_owned()),
+            SESSION => Some(SESSION.to_owned()),
             _ => None,
-        }
+        })
     }
 
     fn collection(&self, name: &str) -> Result<CollectionInfo, Refusal> {
@@ -195,7 +204,7 @@ impl Keyring for MemoryKeyring {
     fn lock(&mut self, collection: &str) -> Result<bool, Refusal> {
         match collection {
             LOGIN => {
-                self.login.locked = true;
+                self.login.as_mut().ok_or(Refusal::NoSuchObject)?.locked = true;
 
                 Ok(true)
             }
@@ -205,17 +214,22 @@ impl Keyring for MemoryKeyring {
         }
     }
 
-    fn rename(&mut self, collection: &str, label: String) -> Result<(), Refusal> {
+    fn rename(&mut self, collection: &str, label: String) -> Result<Applied<()>, Refusal> {
         let collection = self.find_open(collection)?;
         // The rules for the label of an item are those for the label of a collection.
         Meta::new(&label, [])?;
         collection.label = label;
         collection.modified = now();
 
-        Ok(())
+        Ok(Applied::in_memory(()))
     }
 
-    fn store(&mut self, collection: &str, item: NewItem, replace: bool) -> Result<Stored, Refusal> {
+    fn store(
+        &mut self,
+        collection: &str,
+        item: NewItem,
+        replace: bool,
+    ) -> Result<Applied<Stored>, Refusal> {
         let now = now();
         // The fixed width keeps the names in the order of the creation.
         let next = format!("{:016x}", self.stored);
@@ -240,15 +254,15 @@ impl Keyring for MemoryKeyring {
             },
         );
         if same.is_some() {
-            return Ok(Stored::Replaced(stored));
+            return Ok(Applied::in_memory(Stored::Replaced(stored)));
         }
 
         self.stored += 1;
 
-        Ok(Stored::Created(stored))
+        Ok(Applied::in_memory(Stored::Created(stored)))
     }
 
-    fn edit(&mut self, id: &ItemId, edit: Edit) -> Result<(), Refusal> {
+    fn edit(&mut self, id: &ItemId, edit: Edit) -> Result<Applied<()>, Refusal> {
         // A missing item comes first, because a lock hides nothing about it.
         self.find_item(id)?;
         let collection = self.find_open(&id.collection)?;
@@ -278,16 +292,16 @@ impl Keyring for MemoryKeyring {
         item.modified = now;
         collection.modified = now;
 
-        Ok(())
+        Ok(Applied::in_memory(()))
     }
 
-    fn delete(&mut self, id: &ItemId) -> Result<(), Refusal> {
+    fn delete(&mut self, id: &ItemId) -> Result<Applied<()>, Refusal> {
         self.find_item(id)?;
         let collection = self.find_open(&id.collection)?;
         collection.items.remove(&id.name);
         collection.modified = now();
 
-        Ok(())
+        Ok(Applied::in_memory(()))
     }
 }
 
@@ -299,7 +313,7 @@ fn id(collection: &str, name: &str) -> ItemId {
 }
 
 /// The seconds since 1970. A clock before that year gives 0.
-fn now() -> u64 {
+pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_secs())

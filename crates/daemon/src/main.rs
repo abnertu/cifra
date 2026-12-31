@@ -105,8 +105,9 @@ async fn run() -> Result<(), Failure> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let connection = bus::connect().await?;
-    let mut tasks = cifra_service::serve(&connection, MemoryKeyring::new()).await?;
+    let (mut tasks, control) = cifra_service::serve(&connection).await?;
     bus::request_name(&connection).await?;
+    control.start(MemoryKeyring::new());
 
     // The end of the bus also ends a task, so the order names the right reason.
     tokio::select! {

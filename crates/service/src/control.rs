@@ -1,0 +1,108 @@
+//! The way from the control socket to the keyring.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use cifra_control::Code;
+use cifra_store::{Error, Unlocked};
+use tokio::sync::oneshot;
+
+use crate::keyring::{Keyring, OpenFault, StoreReport};
+use crate::owner::Owner;
+
+/// The way of the keyring to its task.
+pub type Gate = oneshot::Sender<Box<dyn Keyring>>;
+
+/// The keyring is gone, because its task ended.
+#[derive(Clone, Copy, Debug)]
+pub struct Ended;
+
+/// The count of the locks at one moment. [`Control::open`] compares it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Locks(pub(crate) u64);
+
+/// What the daemon asks of its keyring, beside the calls of the bus.
+#[derive(Clone)]
+pub struct Control {
+    owner: Owner,
+    gate: Arc<Mutex<Option<Gate>>>,
+}
+
+impl Control {
+    pub(crate) fn new(owner: Owner, gate: Gate) -> Self {
+        Self {
+            owner,
+            gate: Arc::new(Mutex::new(Some(gate))),
+        }
+    }
+
+    /// Give the keyring to its task, which then answers the calls that wait. A second keyring
+    /// changes nothing.
+    pub fn start(&self, keyring: impl Keyring) {
+        let gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(gate) = gate {
+            // Without a receiver the task ended, and the daemon ends with it.
+            let _ = gate.send(Box::new(keyring));
+        }
+    }
+
+    /// The count of the locks. Ask for it before a password hash.
+    ///
+    /// # Errors
+    ///
+    /// `Ended`.
+    pub async fn locks(&self) -> Result<Locks, Ended> {
+        self.owner.send(|owned| Locks(owned.locks())).await
+    }
+
+    /// Open the keyring with the key file that a password opened, or record why none opened.
+    ///
+    /// # Errors
+    ///
+    /// The code and the text for the client. `Code::Superseded` when a lock arrived after `seen`.
+    pub async fn open(
+        &self,
+        hashed: Result<Unlocked, Error>,
+        seen: Locks,
+    ) -> Result<(), OpenFault> {
+        self.owner
+            .send(move |owned| {
+                if owned.locks() == seen.0 {
+                    owned.open(hashed)
+                } else {
+                    Err(OpenFault {
+                        code: Code::Superseded,
+                        text: "superseded: a lock arrived after the unlock began".to_owned(),
+                    })
+                }
+            })
+            .await
+            .unwrap_or_else(|Ended| {
+                Err(OpenFault {
+                    code: Code::Fault,
+                    text: "the keyring ended".to_owned(),
+                })
+            })
+    }
+
+    /// Lock each collection that has a password.
+    ///
+    /// # Errors
+    ///
+    /// `Ended`.
+    pub async fn lock_all(&self) -> Result<(), Ended> {
+        self.owner.send(crate::owner::Owned::lock_all).await
+    }
+
+    /// The state of the store. `None` for a keyring without one.
+    ///
+    /// # Errors
+    ///
+    /// `Ended`.
+    pub async fn report(&self) -> Result<Option<StoreReport>, Ended> {
+        self.owner.send(|owned| owned.keyring().report()).await
+    }
+}

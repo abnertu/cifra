@@ -56,7 +56,7 @@ pub fn parse_item(path: &str) -> Result<ItemId, Refusal> {
 /// The name of the collection at `path`, which can be the path of an alias.
 pub fn parse_collection(keyring: &dyn Keyring, path: &str) -> Result<String, Refusal> {
     let collection = match name(path, ALIASES) {
-        Some(alias) => keyring.alias(alias),
+        Some(alias) => keyring.alias(alias)?,
         None => name(path, COLLECTIONS).map(str::to_owned),
     };
 
