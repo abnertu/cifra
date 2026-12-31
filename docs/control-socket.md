@@ -14,7 +14,7 @@
 
 The daemon serves 16 connections at a time. It closes a connection that sends no whole request within 5 seconds.
 
-`cifra` waits 10 seconds for each step, and 300 seconds for the answer to a request with a password. It then exits with 1. The daemon can still finish the request. [The helper](#the-helper-for-pam) ends earlier.
+`cifra` waits 10 seconds for each step, and 300 seconds for the answer to a request with a password. It then exits with 8. The daemon can still finish the request. [The helper](#the-helper-for-pam) ends earlier.
 
 ## Frame
 

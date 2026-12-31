@@ -60,13 +60,17 @@ class Gates(unittest.TestCase):
         self.paths: dict[str, str] = {}
         self.report: dict[str, Any] = {
             "commit": self.counted,
-            "speed": 1,
+            "settings": {"speed": 1, "patience": 600, "call_limit": 10, "kdf_memory": 256},
             "seconds": 48 * 3600,
             "rounds": 1000,
             "kills": 28,
             "verifies": 28,
             "changes": 4,
             "killed_changes": 2,
+            "killed_writes": 14,
+            "writes": [
+                {"step": step, "is_there": True} for step in ("history", "new file", "rename")
+            ],
             "daemons": [{"seconds": 4800}, {"seconds": 6 * 3600}],
             "fault": None,
         }
@@ -215,7 +219,9 @@ class Gates(unittest.TestCase):
             "changes": (3, "changes: 3"),
             "killed_changes": (1, "killed_changes"),
             "daemons": ([{"seconds": 6 * 3600 - 1}], "the longest life"),
-            "speed": (100, "clock"),
+            "killed_writes": (13, "killed_writes"),
+            "writes": (self.report["writes"][:2], "no kill in the step `rename`"),
+            "settings": ({"speed": 100}, "settings"),
             "commit": ("0" * 40, "the soak ran on"),
             "fault": ({"class": "harness"}, "class `harness`"),
         }

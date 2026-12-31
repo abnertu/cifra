@@ -12,7 +12,7 @@ The default build refuses the bus of a login session until each gate has a recor
 
 1. Each check passes on the release commit.
 2. Each fuzz target ran 24 CPU hours without a finding.
-3. An instance with synthetic secrets ran for 48 hours of its own running time, on one build and without a fault. It made at least 1000 rounds of calls, 28 kills with a new daemon, 28 runs of `cifra verify` and 4 password changes. Its memory and its descriptors stayed below their limits. A fault starts the count again.
+3. An instance with synthetic secrets ran for 48 hours of its own running time, on one build and without a fault. It made at least 1000 rounds of calls, 28 kills with a new daemon, 28 runs of `cifra verify` and 4 password changes. At least 14 of the kills came after the daemon began to write an item and before its answer, and at least one of them in each step of a write. At least 2 came in the same way inside a password change. Its memory and its descriptors stayed below their limits. A fault starts the count again.
 4. The check with the real lock screen passed 28 times in a row on one commit, each time at the first attempt.
 5. Two security reviews by different model families have no open defect.
 6. The way back to gnome-keyring works in a virtual machine.

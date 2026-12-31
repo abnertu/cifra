@@ -14,7 +14,7 @@ use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connec
 use rustix::process::getuid;
 
 use crate::password::Passwords;
-use crate::{Failure, announce, print, report};
+use crate::{Failure, NO_ANSWER, announce, print, report};
 
 /// The longest wait for one step of the daemon. It serves an idle connection for 5 seconds.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -144,7 +144,7 @@ fn connect_in_time(path: &Path) -> Result<UnixStream, Errno> {
 
 fn lost(error: &io::Error) -> Failure {
     if error.kind() == io::ErrorKind::WouldBlock {
-        return Failure::Other("the daemon gave no answer in time".to_owned());
+        return Failure::Refused(NO_ANSWER, "the daemon gave no answer in time".to_owned());
     }
 
     Failure::Other(format!("the daemon gave no answer: {error}"))

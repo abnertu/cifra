@@ -26,12 +26,16 @@ pkgs.runCommand "cifra-soak"
       [Service]
       Type=exec
       ExecStart=${placeholder "out"}/bin/cifra-soak live --commit ${commit} --root ${root}
+      # systemd gives this short program the sandbox without its own network and IPC. It opens no socket.
+      ExecStopPost=${placeholder "out"}/bin/cifra-soak ended --root ${root}
       # A fault ends the run for good, and a new start would only say so.
       Restart=no
       # The program ends its daemon and its bus.
       KillMode=mixed
       Nice=19
       MemoryMax=1G
+      # A daemon that writes without an end stops here.
+      LimitFSIZE=32M
       # The program writes the evidence of a kill for memory. By default, systemd would end it too.
       OOMPolicy=continue
       StateDirectory=cifra-soak

@@ -36,7 +36,12 @@ NEEDED = {
     "verifies": 28,
     "changes": 4,
     "killed_changes": 2,
+    "killed_writes": 14,
 }
+# Where in a write a kill can come. Each step needs one kill.
+STEPS = ("history", "new file", "rename")
+# The options of a run that counts. A test can use a faster clock and a smaller hash.
+SETTINGS = {"speed": 1, "patience": 600, "call_limit": 10, "kdf_memory": 256}
 DAEMON_SECONDS = 6 * HOUR
 GREEN_RUNS = 28
 # GitHub gives at most this number, and the 28 runs are among the last ones.
@@ -94,15 +99,16 @@ def soak_faults(report: dict[str, Any], counted: str) -> list[str]:
     if report["commit"] != counted:
         faults.append(f"the soak ran on {report['commit']}")
 
-    # A test can use a faster clock.
-    if report["speed"] != 1:
-        faults.append(f"the clock of the soak ran {report['speed']} times too fast")
+    if report["settings"] != SETTINGS:
+        faults.append(f"the settings of the soak: {report['settings']}, and not {SETTINGS}")
 
     faults += [
         f"{name}: {report[name]} of {least}"
         for name, least in NEEDED.items()
         if report[name] < least
     ]
+    seen = {write["step"] for write in report["writes"] if write["is_there"] is not None}
+    faults += [f"no kill in the step `{step}` of a write" for step in STEPS if step not in seen]
     longest = max((daemon["seconds"] for daemon in report["daemons"]), default=0)
     if longest < DAEMON_SECONDS:
         faults.append(f"the longest life of a daemon: {longest:.0f} s of {DAEMON_SECONDS} s")

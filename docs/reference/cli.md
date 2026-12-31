@@ -11,7 +11,7 @@ Use synthetic secrets only. No part of the code has an independent audit.
 
 The store is the directory `cifra` in `$XDG_DATA_HOME`, or in `~/.local/share` without that variable. Each password is one line of standard input. A terminal does not show it.
 
-Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 5 for a wrong password, 6 when a file of the store is refused, `keys.copy` is not the same as `keys`, or `status` has a line that needs a person.
+Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 5 for a wrong password, 6 when a file of the store is refused, `keys.copy` is not the same as `keys`, or `status` has a line that needs a person, 8 when the daemon gave no answer in time.
 
 Usage: cifra <COMMAND>
 

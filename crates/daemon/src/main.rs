@@ -6,6 +6,7 @@ mod bus;
 mod password;
 mod socket;
 
+use std::io::{self, Write};
 use std::panic;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -153,6 +154,12 @@ fn main() -> ExitCode {
     }
 }
 
+/// Say why the exit status is 0.
+fn log_signal() {
+    // `eprintln` would panic without a reader.
+    let _ = writeln!(io::stderr(), "cifrad: ended by a signal");
+}
+
 /// Serve until a signal arrives or the bus ends.
 async fn run(options: &Options) -> Result<(), Failure> {
     let mut terminate = signal(SignalKind::terminate())?;
@@ -185,8 +192,16 @@ async fn run(options: &Options) -> Result<(), Failure> {
     // The end of the bus also ends a task, so the order names the right reason.
     let result = tokio::select! {
         biased;
-        _ = terminate.recv() => Ok(()),
-        _ = interrupt.recv() => Ok(()),
+        _ = terminate.recv() => {
+            log_signal();
+
+            Ok(())
+        }
+        _ = interrupt.recv() => {
+            log_signal();
+
+            Ok(())
+        }
         () = connection.closed() => Err(Failure::Fault("the bus ended".to_owned())),
         () = tasks.ended() => Err(Failure::Fault("a task of the service ended".to_owned())),
         result = socket => result,

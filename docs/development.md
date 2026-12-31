@@ -70,11 +70,17 @@ Gate 3 of [ADR 0008](adr/0008-gates-for-real-secrets.md) needs `scripts/soak_liv
 - All acts follow the running time of the program. A stop or a suspend adds nothing.
 - The first fault ends the run for good. `fault.json` in the root then has its class and its evidence, and each later start ends at once. A new run needs a new root.
 - A class other than `cifra` needs proof in the evidence.
-- The unit sees no file of the home but its root, `~/.local/state/cifra-soak`, and not the bus of the session.
+- The loss of an acknowledged item is always a fault of Cifra. Only a write that Cifra refused on a full disk is none.
+- Each comparison reads the secret, the label, the content type, the attributes and the times of each item. It comes after each start of the daemon and before the end of the run.
+- At least each second kill comes after the daemon began to write a change and before its answer. The kills take turns between three steps: the file of the history, the new collection file, and its rename. The ledger holds the step, the item, and whether the change was there after the kill.
+- `cifra status` may report `keys.copy: differs`, and nothing else, only on a start after a change of the password that did not end. Each other fault of a key file ends the run.
+- The root of the unit is empty but for the paths in `nix/sandbox.nix` and its own directory, `~/.local/state/cifra-soak`. The bus of the session is not in it.
+- The program does not start with another network interface than `lo`.
+- `ExecStopPost` writes the marker when the system ended the program. After a lost power, or a stop that took too long, nothing writes one, and the run goes on.
 - `cifra-soak report --root ~/.local/state/cifra-soak` prints the counts. With `--json`, it prints the form for `scripts/gates.py`.
 - Build the package from a commit. A run of changes that are not committed never counts.
 
-The check `soak-live` runs the program with a faster clock and with faults from outside. The check `soak-unit` runs the unit in a session with gnome-keyring, and also suspends the machine, fills its disk and lets the kernel end the daemon for memory.
+The check `soak-live` runs the program with a faster clock and with faults from outside. The check `soak-unit` runs the unit in a session with gnome-keyring. It suspends the machine, fills its disk, and lets the kernel end the daemon, a command and the program for memory.
 
 ## The check of the lock screen
 

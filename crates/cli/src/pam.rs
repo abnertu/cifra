@@ -21,7 +21,7 @@ use rustix::process::getuid;
 use rustix::stdio::stdin;
 
 use crate::control::{Reply, is_answering, not_running, request};
-use crate::{Failure, announce};
+use crate::{Failure, NO_ANSWER, announce};
 
 /// The time for the whole program, from its start to its end.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -117,7 +117,7 @@ fn limit(at_end: impl FnOnce() + Send + 'static) -> Result<(), Failure> {
         // A result on its way out ends the program by itself.
         let _result = RESULT.lock();
         at_end();
-        exit(1);
+        exit(NO_ANSWER.into());
     };
 
     // The user can be at the limit of its processes. Without this thread, a login could wait

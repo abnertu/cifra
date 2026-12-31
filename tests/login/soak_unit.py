@@ -2,8 +2,11 @@
 
 import json
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
+import outside
 from vm import ALICE, RUNTIME, Vm, check
 
 UNIT = "cifra-soak.service"
@@ -18,7 +21,16 @@ SPEED = 600
 def run(vm: Vm) -> None:
     vm.ready = f"{RUNTIME}/bus"
     vm.log_in()
-    for subtest in (session_keyring, sandbox, suspend, memory, disk, withdraw):
+    for subtest in (
+        session_keyring,
+        sandbox,
+        suspend,
+        memory,
+        memory_of_a_command,
+        disk,
+        loss_on_a_full_disk,
+        withdraw,
+    ):
         with vm.subtest(f"{subtest.__name__}: {subtest.__doc__}"):
             subtest(vm)
 
@@ -77,9 +89,9 @@ def replace(vm: Vm, command: str) -> None:
     control(vm, "start", UNIT)
 
 
-def replace_with_faster_clock(vm: Vm) -> None:
+def replace_with_faster_clock(vm: Vm, options: str = "") -> None:
     program = f"{vm.tools['soak']}/bin/cifra-soak"
-    replace(vm, f"{program} live --root %S/cifra-soak --speed {SPEED}")
+    replace(vm, f"{program} live --root %S/cifra-soak --speed {SPEED} {options}")
 
 
 def fault(vm: Vm) -> dict[str, Any]:
@@ -108,60 +120,134 @@ def session_keyring(vm: Vm) -> None:
 def sandbox(vm: Vm) -> None:
     """the unit reaches nothing of the session and of the home"""
     vm.alice("mkdir", "-p", KEYRINGS)
-    vm.alice("touch", "/home/alice/synthetic", f"{KEYRINGS}/synthetic")
+    vm.alice("sh", "-c", f"echo synthetic | tee {KEYRINGS}/synthetic > /home/alice/synthetic")
+    outside.make(vm)
     # Without the unit, the probe reaches each place. So only the unit can refuse one.
     probe = f"{vm.tools['python']} {vm.tools['tests']}/soak_probe.py"
     vm.alice(*probe.split(), "/tmp/probe.json")
     result = json.loads(vm.succeed("cat /tmp/probe.json"))
-    check(all(result.values()), result)
+    check({name for name, is_open in result.items() if not is_open} == vm.absent, result)
 
     replace(vm, f"{probe} {ROOT}/probe.json")
     vm.machine.wait_until_succeeds(f"test -s {ROOT}/probe.json", timeout=30)
     result = json.loads(vm.succeed(f"cat {ROOT}/probe.json"))
     check({name for name, is_open in result.items() if is_open} == {"root"}, result)
+    outside.remove(vm)
+
+    if "interfaces" not in vm.absent:
+        network(vm)
+
+
+def network(vm: Vm) -> None:
+    """The program looks for itself, because systemd can leave out a part of the sandbox."""
+    replace_with_faster_clock(vm)
+    control(vm, "stop", UNIT)
+    vm.alice("sh", "-c", f"printf '[Service]\\nPrivateNetwork=no\\n' > {OVERRIDE}/network.conf")
+    control(vm, "daemon-reload")
+    vm.succeed(f"find {ROOT} -mindepth 1 -delete")
+    vm.alice("systemctl", "--user", "start", UNIT, status=None)
+    failed = f"test $({vm.as_alice('systemctl', '--user', 'is-failed', UNIT)}) = failed"
+    vm.machine.wait_until_succeeds(failed, timeout=30)
+    check(vm.succeed(f"ls -A {ROOT}") == "", "the program ran with a network")
+    vm.alice("rm", f"{OVERRIDE}/network.conf")
+    control(vm, "daemon-reload")
 
 
 HOG = """
 import os, sys, time
 held = []
 while os.path.exists(f"/proc/{sys.argv[1]}/exe"):
-    held.append(b"x" * (1 << 20))
-    time.sleep(0.005)
+    # The victim can free less than 1 MiB, and this program must get to its next look.
+    held.append(b"x" * (1 << 16))
+    time.sleep(0.0003)
 """
 
 
-def memory(vm: Vm) -> None:
-    """a kill for memory leaves its evidence, and the daemon was small"""
-    replace_with_faster_clock(vm)
+def hog(vm: Vm, name: str, options: str = "") -> dict[str, Any]:
+    """Take the memory of the group until the kernel ends the named process for it."""
+    replace_with_faster_clock(vm, options)
     wait_for_report(vm, "rounds", 2)
-    # Another program in the group takes the memory, and the kernel ends the daemon for it.
     group = control(vm, "show", "--value", "--property=ControlGroup", UNIT)
     vm.succeed(f"cat > /tmp/hog.py <<'EOF'\n{HOG}EOF")
     vm.succeed(f"""
-        daemon=$(pgrep -x cifrad)
-        echo 1000 > /proc/$daemon/oom_score_adj
+        victim=$({name})
+        echo 1000 > /proc/$victim/oom_score_adj
         for process in $$ $(cat /sys/fs/cgroup{group}/cgroup.procs); do
-            [ $process = $daemon ] || echo -1000 > /proc/$process/oom_score_adj
+            [ $process = $victim ] || echo -1000 > /proc/$process/oom_score_adj
         done
         echo $$ > /sys/fs/cgroup{group}/cgroup.procs
-        exec {vm.tools["python"]} /tmp/hog.py $daemon
+        exec {vm.tools["python"]} /tmp/hog.py $victim
     """)
+
+    return fault(vm)
+
+
+def memory(vm: Vm) -> None:
+    """a kill for memory leaves its evidence, and the size of the daemon decides"""
+    for options, name in (("", "infrastructure"), ("--kdf-memory 512", "cifra")):
+        found = hog(vm, "pgrep -x cifrad", options)
+        check((found["class"], found["daemon"]) == (name, -9), found)
+        before, after = found["memory_events"]
+        check(after["oom_kill"] > before["oom_kill"], found)
+
+    # The program itself writes nothing then, and `ExecStopPost` does.
+    program = vm.as_alice("systemctl", "--user", "show", "--value", "--property=MainPID", UNIT)
+    found = hog(vm, program)
+    check(found["class"] == "infrastructure" and "systemd saw the end" in found["error"], found)
+
+
+def memory_of_a_command(vm: Vm) -> None:
+    """a kill of `cifra verify` for memory is none of Cifra, and the daemon lives"""
+    replace_with_faster_clock(vm)
+    wait_for_report(vm, "rounds", 2)
+    vm.succeed("echo -1000 > /proc/$(pgrep -x cifrad)/oom_score_adj")
+    # The hash of the password needs 256 MiB.
+    control(vm, "set-property", "--runtime", UNIT, "MemoryMax=150M")
     found = fault(vm)
-    check((found["class"], found["daemon"]) == ("infrastructure", -9), found)
-    before, after = found["memory_events"]
-    check(after["oom_kill"] > before["oom_kill"], found)
+    control(vm, "set-property", "--runtime", UNIT, "MemoryMax=1G")
+    ends = (found["class"], found["daemon"], found["command"])
+    check(ends == ("infrastructure", None, -9), found)
 
 
-def disk(vm: Vm) -> None:
-    """a full disk leaves its evidence too"""
+@contextmanager
+def small_disk(vm: Vm) -> Iterator[None]:
     control(vm, "stop", UNIT, status=None)
     vm.succeed(f"mount -t tmpfs -o size=64M,mode=700,uid={ALICE},gid={vm.group} tmpfs {ROOT}")
     replace_with_faster_clock(vm)
     wait_for_report(vm, "rounds", 2)
-    vm.succeed(f"cat /dev/zero > {ROOT}/full 2> /dev/null || true")
-    found = fault(vm)
-    check(found["class"] == "infrastructure" and found["free"] < 16 << 20, found)
+    yield
     vm.succeed(f"umount {ROOT}")
+
+
+def fill(vm: Vm) -> None:
+    vm.succeed(f"cat /dev/zero > {ROOT}/full 2> /dev/null || true")
+
+
+def disk(vm: Vm) -> None:
+    """a full disk leaves its evidence too"""
+    with small_disk(vm):
+        fill(vm)
+        found = fault(vm)
+        check(found["class"] == "infrastructure" and found["free"] < 16 << 20, found)
+
+
+def loss_on_a_full_disk(vm: Vm) -> None:
+    """the loss of an item is a fault of Cifra, also on a full disk"""
+    with small_disk(vm):
+        program = vm.succeed("pgrep -f 'soak_live.py live'")
+        vm.succeed(f"kill -STOP {program}")
+        bus = ("busctl", f"--address=unix:path={ROOT}/runtime/dbus/socket")
+        login = "/org/freedesktop/secrets/collection/login"
+        items = vm.alice(
+            *bus, "get-property", SERVICE, login, "org.freedesktop.Secret.Collection", "Items"
+        )
+        vm.alice(
+            *bus, "call", SERVICE, items.split('"')[1], "org.freedesktop.Secret.Item", "Delete"
+        )
+        fill(vm)
+        vm.succeed(f"kill -CONT {program}")
+        found = fault(vm)
+        check(found["class"] == "cifra" and found["free"] < 16 << 20, found)
 
 
 def withdraw(vm: Vm) -> None:

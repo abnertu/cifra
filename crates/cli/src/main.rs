@@ -32,7 +32,7 @@ use crate::password::Passwords;
 ///
 /// Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 5 for a wrong password,
 /// 6 when a file of the store is refused, `keys.copy` is not the same as `keys`, or `status`
-/// has a line that needs a person.
+/// has a line that needs a person, 8 when the daemon gave no answer in time.
 #[derive(Parser)]
 #[command(version)]
 struct Options {
@@ -152,6 +152,9 @@ impl Kdf {
         Ok(Cost::new(self.kdf_passes, self.kdf_memory)?)
     }
 }
+
+/// The exit status when the daemon gave no answer in time. It can still finish the request.
+const NO_ANSWER: u8 = 8;
 
 /// Why the command ends without success.
 enum Failure {

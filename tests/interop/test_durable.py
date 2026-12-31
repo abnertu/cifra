@@ -947,7 +947,7 @@ class SilentDaemonTest(DaemonTest):
         )
 
     def assert_no_answer(self, result: subprocess.CompletedProcess[str]) -> None:
-        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+        self.assertEqual((result.returncode, result.stdout), (8, ""), result.stderr)
         self.assertIn("in time", result.stderr)
 
     def test_a_status_ends_and_an_unlock_waits_for_its_hash(self) -> None:

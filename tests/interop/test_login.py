@@ -535,8 +535,8 @@ class FailedPasswordChangeTest(LoginTest):
     def test_a_daemon_without_an_answer(self) -> None:
         self.log_in(PASSWORD)
         self.daemon.send_signal(signal.SIGSTOP)
-        self.change_password(NEW, "in time")
-        self.log_in(NEW, status=1)
+        self.change_password(NEW, "in time", status=8)
+        self.log_in(NEW, status=8)
         self.daemon.send_signal(signal.SIGCONT)
         # The helper sent no password to a daemon that did not answer.
         self.assertEqual(self.report()["last password change"], "none")
@@ -756,7 +756,7 @@ class BusyTest(DaemonTest):
             with suppress(TimeoutError, ConnectionError):
                 self.answer(4)
 
-        self.assertEqual(process.returncode, 1)
+        self.assertEqual(process.returncode, 8)
         lines = process.stdout.read().decode().splitlines()
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("did not take the new password", lines[0])
@@ -769,7 +769,7 @@ class HelperLimitTest(LoginTest):
         start = time.monotonic()
         for process in processes:
             self.addCleanup(process.kill)
-            self.assertEqual(process.wait(timeout=40), 1)
+            self.assertEqual(process.wait(timeout=40), 8)
             for pipe in (process.stdin, process.stdout):
                 assert pipe
                 pipe.close()

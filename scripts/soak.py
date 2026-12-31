@@ -36,7 +36,17 @@ INTEROP = Path(__file__).resolve().parent.parent / "tests" / "interop"
 sys.path.insert(0, str(INTEROP))
 os.environ.setdefault("TEST_DAEMON", os.environ["TEST_CIFRAD"])
 
-from harness import ANY_SOCKET, BUS, LOGIN, SERVICE, Client, RemoteError, Session  # noqa: E402
+from harness import (  # noqa: E402
+    ANY_SOCKET,
+    BUS,
+    LOGIN,
+    PROPERTIES,
+    SECRET,
+    SERVICE,
+    Client,
+    RemoteError,
+    Session,
+)
 from jeepney.bus_messages import message_bus  # noqa: E402
 
 CLIENTS = 2
@@ -45,7 +55,9 @@ MOST_ITEMS = 60
 # The longest time until a kill, in seconds.
 LONGEST = 0.4
 NEW_FILE = b".login.collection.new"
-IN_CREATE = 0x100
+IN_MOVED_TO, IN_CREATE = 0x80, 0x100
+# How far the clock of the computer can move while a change is open, in seconds.
+MOST_CLOCK = 60
 # What a call gets when the daemon ends before its answer, or before the call.
 GONE = tuple(
     f"org.freedesktop.DBus.Error.{name}" for name in ("NoReply", "ServiceUnknown", "Disconnected")
@@ -68,6 +80,10 @@ class Version:
     attributes: int = 0
 
 
+# The earliest and the latest value of a time, in seconds of 1970. `None` stands for now.
+Span = tuple[float, float | None]
+
+
 @dataclass
 class Entry:
     """An item of the ledger. `None` stands for no item."""
@@ -77,10 +93,30 @@ class Entry:
     path: str = ""
     is_pending: bool = False
     pending: Version | None = None
+    # When the last change went out.
+    sent: float = 0
+    # A comparison replaces a span by the time that it found.
+    created: Span = (0, None)
+    modified: Span = (0, None)
 
     def allows(self, found: Version | None) -> bool:
         """Whether the item can be in this state."""
         return found == self.acknowledged or (self.is_pending and found == self.pending)
+
+    def check_times(self, version: Version, created: int, modified: int) -> None:
+        """Refuse a time that the item cannot have in this version."""
+        if version != self.acknowledged:
+            self.modified = (self.sent - MOST_CLOCK, None)
+
+        latest = time.time() + MOST_CLOCK
+        for name, span, value in (
+            ("created", self.created, created),
+            ("modified", self.modified, modified),
+        ):
+            if not span[0] <= value <= (latest if span[1] is None else span[1]):
+                raise DifferenceError(f"the time `{name}` is {value}, and the ledger has {span}")
+
+        self.created, self.modified = (created, created), (modified, modified)
 
 
 @dataclass
@@ -101,6 +137,11 @@ class Ledger:
     def attributes(number: int, version: Version) -> dict[str, str]:
         """The attributes of an item in one version."""
         return {"number": str(number), "version": str(version.attributes)}
+
+    @staticmethod
+    def names(number: int) -> tuple[str, str]:
+        """The label and the content type of an item. No change touches them."""
+        return f"synthetic {number}", f"text/synthetic-{number}"
 
 
 def inode(path: Path) -> tuple[int, int] | None:
@@ -129,23 +170,28 @@ def refuse_login_bus(address: str) -> None:
 
 
 class Watch:
-    """The creation of files in one directory, as inotify reports it."""
+    """The names that files get in one directory, as inotify reports them."""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, *names: bytes) -> None:
+        self.names = names or (NEW_FILE,)
         libc = ctypes.CDLL(None, use_errno=True)
         self.descriptor = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
         if self.descriptor < 0:
             raise OSError(ctypes.get_errno(), "inotify_init1")
 
-        if libc.inotify_add_watch(self.descriptor, bytes(directory), IN_CREATE) < 0:
+        events = IN_CREATE | IN_MOVED_TO
+        if libc.inotify_add_watch(self.descriptor, bytes(directory), events) < 0:
             raise OSError(ctypes.get_errno(), "inotify_add_watch")
 
-    def wait(self, count: int, limit: float) -> None:
-        """Wait until the new file of a write appeared `count` times, or until the limit."""
+    def wait(self, count: int, limit: float) -> bool:
+        """Wait until one of the names appeared `count` times. `False` at the limit."""
         end = time.monotonic() + limit
         while count > 0 and (left := end - time.monotonic()) > 0:
             if select.select([self.descriptor], [], [], left)[0]:
-                count -= os.read(self.descriptor, 1 << 16).count(NEW_FILE + b"\0")
+                events = os.read(self.descriptor, 1 << 16)
+                count -= sum(events.count(name + b"\0") for name in self.names)
+
+        return count <= 0
 
     def close(self) -> None:
         """Drop the watch."""
@@ -264,6 +310,10 @@ class Run:
                 daemon.kill()
                 daemon.wait()
 
+    def allows(self, _result: "subprocess.CompletedProcess[bytes]") -> bool:
+        """Whether a report before the first unlock is right, also with an exit status above 0."""
+        return False
+
     def wait_for(self, daemon: subprocess.Popen[bytes], client: Client) -> None:
         """Wait until this daemon owns the name and has its control socket."""
         end = time.monotonic() + self.start_limit
@@ -286,8 +336,11 @@ class Run:
                 check=False,
             )
         ).returncode:
-            # 1 is an answer that is missing. Each other status is one that stays.
-            if result.returncode != 1:
+            if self.allows(result):
+                return
+
+            # 1 and 8 are an answer that is missing. Each other status is one that stays.
+            if result.returncode not in (1, 8):
                 raise DifferenceError(
                     f"`cifra status` exited with {result.returncode}: {result.stdout.decode()}"
                 )
@@ -303,7 +356,8 @@ class Run:
             session = client.open_session()
             found: dict[int, tuple[str, Version]] = {}
             for path in client.get(LOGIN, "Collection", "Items")[1]:
-                attributes = client.get(path, "Item", "Attributes")[1]
+                item = client.call(path, PROPERTIES, "GetAll", "s", f"{SECRET}.Item")[0]
+                attributes = item["Attributes"][1]
                 # A locked keyring shows its items without their attributes.
                 if "number" not in attributes:
                     raise DifferenceError(f"{path} has no number. Is the keyring locked?")
@@ -313,7 +367,11 @@ class Run:
                 if entry is None or number in found:
                     raise DifferenceError(f"item {number} is there and was not sent, or is double")
 
-                secret = client.read(session, path)
+                answer = client.item(path, "GetSecret", "o", session.path)[0]
+                secret, names = session.open(answer), (item["Label"][1], answer[3])
+                if names != self.ledger.names(number):
+                    raise DifferenceError(f"item {number} has the label and the type {names}")
+
                 # The secret names its version, and the ledger says which ones can be there.
                 states = (entry.acknowledged, entry.pending if entry.is_pending else None)
                 versions = {
@@ -324,7 +382,13 @@ class Run:
                 if not versions:
                     raise DifferenceError(f"item {number} has a secret that it cannot have")
 
-                found[number] = (path, Version(versions.pop(), int(attributes["version"])))
+                version = Version(versions.pop(), int(attributes["version"]))
+                if attributes != self.ledger.attributes(number, version):
+                    raise DifferenceError(f"item {number} has the attributes {attributes}")
+
+                found[number] = (path, version)
+                if entry.allows(version):
+                    entry.check_times(version, item["Created"][1], item["Modified"][1])
 
         for number, entry in self.ledger.entries.items():
             path, version = found.get(number, ("", None))
@@ -356,21 +420,27 @@ class Run:
         # The entry is pending before the call goes out.
         entry.pending = new
         entry.is_pending = True
+        entry.sent = time.time()
+        if old is None:
+            entry.created = (entry.sent - MOST_CLOCK, None)
+
         self.on_pending()
         if new is None:
             client.item(entry.path, "Delete")
         elif old is None:
             attributes = self.ledger.attributes(number, new)
             value = self.ledger.secret(number, new)
-            entry.path = client.create(session, "synthetic", attributes, value)
+            label, content_type = self.ledger.names(number)
+            entry.path = client.create(session, label, attributes, value, content_type)
         elif new.secret != old.secret:
-            secret = session.seal(self.ledger.secret(number, new))
+            secret = session.seal(self.ledger.secret(number, new), self.ledger.names(number)[1])
             client.item(entry.path, "SetSecret", "(oayays)", secret)
         else:
             attributes = self.ledger.attributes(number, new)
             client.set(entry.path, "Item", "Attributes", ("a{ss}", attributes))
 
         entry.acknowledged = new
+        entry.modified = (entry.sent - MOST_CLOCK, None)
         entry.is_pending = False
         self.ledger.done += 1
 

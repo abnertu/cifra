@@ -192,6 +192,7 @@ class Client:
         label: str,
         attributes: dict[str, str],
         value: bytes,
+        content_type: str = "text/plain",
         *,
         collection: str = LOGIN,
         replace: bool = False,
@@ -202,7 +203,12 @@ class Client:
             f"{SECRET}.Item.Attributes": ("a{ss}", attributes),
         }
         item, prompt = self.collection(
-            collection, "CreateItem", "a{sv}(oayays)b", properties, session.seal(value), replace
+            collection,
+            "CreateItem",
+            "a{sv}(oayays)b",
+            properties,
+            session.seal(value, content_type),
+            replace,
         )
         if prompt != "/":
             raise AssertionError("an open collection asked for a prompt")
