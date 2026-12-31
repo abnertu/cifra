@@ -13,7 +13,7 @@ cifra-control.workspace = true
 cifra-crypto.workspace = true
 cifra-service.workspace = true
 cifra-store.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["net"] }
 tokio = { workspace = true, features = ["io-util", "net", "time"] }
 zbus.workspace = true
 

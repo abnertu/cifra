@@ -25,6 +25,14 @@ NEW = b"synthetic-new"
 MISTYPED = b"synthetic-mistyped"
 KEY_FILES = ("keys", "keys.copy")
 STAGES = {"unlock": "auth", "add-password": "password"}
+HEAD = 10
+# The kinds of a request.
+UNLOCK = b"\x02"
+UNLOCK_LOGIN = b"\x04"
+# The codes of an answer.
+BUSY = 4
+SUPERSEDED = 5
+STALE = 9
 USER = pwd.getpwuid(os.getuid()).pw_name
 
 
@@ -74,6 +82,16 @@ class LoginTest(DurableTest):
             self.assertIn(reason, result.stdout)
         else:
             self.assertEqual(result.stdout, "")
+
+    def connect_login(self, password: bytes, kind: bytes = UNLOCK_LOGIN) -> socket.socket:
+        """Send the frame of `unlock --pam`, or another one, and wait for no answer."""
+        connection = socket.socket(socket.AF_UNIX)
+        self.addCleanup(connection.close)
+        connection.settimeout(60)
+        connection.connect(str(self.runtime_directory / "control"))
+        connection.sendall(b"CFCT\x01" + kind + len(password).to_bytes(4, "little") + password)
+
+        return connection
 
     def restart(self) -> None:
         """End the daemon, and start it again."""
@@ -581,6 +599,80 @@ class SlowLoginTest(LoginTest):
         self.assertTrue(self.opens(NEW))
         self.log_in(NEW)
         self.assertEqual(self.slots(), 1)
+
+    def test_a_new_password_waits_for_a_login(self) -> None:
+        login = self.start_hash("unlock", PASSWORD)
+        change = self.send("add-password", NEW)
+        self.assert_end(login, 0)
+        self.assert_end(change, 0)
+        self.assertTrue(self.opens(NEW))
+
+    def test_a_lock_stops_each_login_before_its_hash(self) -> None:
+        start = time.monotonic()
+        first = self.start_hash("unlock", PASSWORD)
+        others = [self.connect_login(PASSWORD) for _ in range(6)]
+        # The last frame arrived when the daemon answers a later client.
+        time.sleep(0.3)
+        self.cifra("lock")
+        self.assert_end(first, 1)
+        one_hash = time.monotonic() - start
+        for other in others:
+            self.assertEqual(other.recv(HEAD, socket.MSG_WAITALL)[5], SUPERSEDED)
+
+        self.assertLess(time.monotonic() - start, 3 * one_hash)
+        self.assert_locked(True)
+
+    def test_abandoned_logins_delay_nobody(self) -> None:
+        start = time.monotonic()
+        first = self.start_hash("unlock", MISTYPED)
+        locked = self.locked_memory()
+        for _ in range(20):
+            self.connect_login(MISTYPED).close()
+
+        # Each password goes while the first hash still runs.
+        time.sleep(0.2)
+        while self.locked_memory() > locked:
+            self.assertIsNone(first.poll(), "a password stays after its client left")
+            time.sleep(0.01)
+
+        # A manual unlock gets this answer only while the first hash runs.
+        manual = self.connect_login(MISTYPED, UNLOCK)
+        self.assertEqual(manual.recv(HEAD, socket.MSG_WAITALL)[5], BUSY)
+
+        person = self.send("unlock", PASSWORD)
+        self.assert_end(first, 5)
+        one_hash = time.monotonic() - start
+        self.assert_end(person, 0)
+        self.assertLess(time.monotonic() - start, 4 * one_hash)
+        self.assert_locked(False)
+
+    def test_a_login_of_a_client_that_left_has_no_hash(self) -> None:
+        # The daemon reads each request after its client left.
+        self.daemon.send_signal(signal.SIGSTOP)
+        for _ in range(4):
+            self.connect_login(PASSWORD).close()
+
+        self.daemon.send_signal(signal.SIGCONT)
+        time.sleep(0.2)
+        self.assertEqual(self.report()["last unlock"], "none")
+        # A manual unlock does not wait, so it shows that no hash runs.
+        manual = self.connect_login(PASSWORD, UNLOCK)
+        self.assertEqual(manual.recv(HEAD, socket.MSG_WAITALL)[5], 0)
+
+
+class LongWaitTest(LoginTest):
+    """The daemon drops a login when its helper has ended."""
+
+    cost = ("--kdf-memory", "1024", "--kdf-passes", "10")
+    synthetic = False
+
+    def test_a_login_waits_no_longer_than_its_helper(self) -> None:
+        # The wrong password needs one hash each time. All of them need more than 20 seconds.
+        logins = [self.connect_login(MISTYPED) for _ in range(15)]
+        codes = [login.recv(HEAD, socket.MSG_WAITALL)[5] for login in logins]
+        self.assertIn(STALE, codes)
+        self.assertIn(BUSY, codes)
+        self.log_in(PASSWORD)
 
 
 class BusyTest(DaemonTest):

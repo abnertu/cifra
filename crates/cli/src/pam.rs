@@ -14,6 +14,7 @@ use std::time::Duration;
 use std::{env, fs};
 
 use cifra_control::Kind;
+use cifra_control::accounts::{self, ACCOUNTS, Account};
 use cifra_crypto::Guarded;
 use rustix::io::{Errno, read};
 use rustix::process::getuid;
@@ -29,9 +30,6 @@ const PAUSE: Duration = Duration::from_millis(100);
 /// The limit of the daemon. `pam_exec` itself gives at most 511 bytes.
 const LONGEST: usize = cifra_control::LONGEST_PASSWORD as usize;
 
-/// The accounts of this machine.
-const ACCOUNTS: &str = "/etc/passwd";
-
 /// Only one of the two threads prints the result.
 static RESULT: Mutex<()> = Mutex::new(());
 
@@ -39,12 +37,11 @@ static RESULT: Mutex<()> = Mutex::new(());
 pub fn unlock() -> Result<(), Failure> {
     require("auth")?;
     limit(|| {}).map_err(Failure::silent)?;
-    if is_for_another().map_err(Failure::silent)? {
-        return Ok(());
-    }
-
-    if getuid().is_root() {
-        return Err(Failure::Silent(1));
+    match account().map_err(Failure::silent)? {
+        Account::Own if !getuid().is_root() => {}
+        Account::Another => return Ok(()),
+        // `cifra status` names an unknown account.
+        Account::Own | Account::Unknown => return Err(Failure::Silent(1)),
     }
 
     send(Kind::UnlockLogin).map_err(Failure::silent)
@@ -68,18 +65,25 @@ pub fn add_password() -> Result<(), Failure> {
     }
 
     let result = limit(|| complain("the daemon gave no answer in time"))
-        .and_then(|()| is_for_another())
-        .and_then(|is_for_another| {
-            if is_for_another {
-                Ok(())
-            } else {
-                send(Kind::AddPassword)
-            }
+        .and_then(|()| account())
+        .and_then(|account| match account {
+            Account::Own => send(Kind::AddPassword).map(|()| account),
+            Account::Another | Account::Unknown => Ok(account),
         });
     // The program ends now, so the limit must not print a line of its own.
     forget(RESULT.lock());
 
-    result.map_err(|failure| {
+    if let Ok(Account::Unknown) = result {
+        // An unlock of the screen cannot bring this keyring in step.
+        announce(&format!(
+            "cifra: the keyring keeps its old password, because {ACCOUNTS} has no line for this \
+             user. It does not follow the login. Open it with `cifra unlock`"
+        ));
+
+        return Err(Failure::Silent(1));
+    }
+
+    result.map(drop).map_err(|failure| {
         complain(failure.reason());
 
         failure.silent()
@@ -124,37 +128,19 @@ fn limit(at_end: impl FnOnce() + Send + 'static) -> Result<(), Failure> {
         .map_err(|error| Failure::Other(format!("cannot start a thread: {error}")))
 }
 
-/// Whether PAM checked the password of another account than that of the real user, such as in
-/// `su`. That password must not open the keyring of the caller.
-///
-/// This refuses when `/etc/passwd` has neither the name nor the user ID, because then nothing
-/// tells whether they belong together.
-fn is_for_another() -> Result<bool, Failure> {
+/// Whose password PAM checked. That of another account must not open the keyring of the caller.
+fn account() -> Result<Account, Failure> {
     let Some(name) = env::var_os("PAM_USER") else {
-        return Ok(false);
+        return Ok(Account::Own);
     };
     let accounts = fs::read(ACCOUNTS)
         .map_err(|error| Failure::Other(format!("cannot read {ACCOUNTS}: {error}")))?;
-    let user = getuid().as_raw().to_string();
-    let mut is_known = false;
-    for account in accounts.split(|byte| *byte == b'\n') {
-        let mut fields = account.split(|byte| *byte == b':');
-        let has_name = fields.next() == Some(name.as_bytes());
-        let has_id = fields.nth(1) == Some(user.as_bytes());
-        if has_name && has_id {
-            return Ok(false);
-        }
 
-        is_known |= has_name || has_id;
-    }
-
-    if is_known {
-        Ok(true)
-    } else {
-        Err(Failure::Other(format!(
-            "{ACCOUNTS} does not have this user"
-        )))
-    }
+    Ok(accounts::account(
+        &accounts,
+        name.as_bytes(),
+        getuid().as_raw(),
+    ))
 }
 
 /// Send the password from standard input, and wait while the daemon is busy.

@@ -54,7 +54,8 @@ A password goes from guarded memory to the socket, and from the socket to guarde
 | 6 | `repair-password` | The length of the old password in 4 bytes, the old password and that of the login | `cifra repair-password` |
 
 - The daemon computes a password hash beside its other work. One request with a password runs at a time.
-  - An `unlock-login` waits for its turn. A lock that arrives meanwhile stops it, with the answer 2.
+  - An `unlock-login` waits for its turn. A lock that arrives meanwhile stops it, with the answer 5 and without a hash.
+  - The daemon drops an `unlock-login` that waits when its client closes the connection. After 20 seconds, the limit of the helper, it answers 4. In both cases, it wipes the password at once.
   - Each other request with a password answers 4, and its client can ask again.
 - **`unlock`** of an open keyring checks the password and changes nothing. The collection in memory can be better than a decayed file.
 - **`unlock-login`** trusts the client that this is the password of the login. A program of the same user can lie, and the open keyring gives it each secret anyway.
@@ -74,7 +75,7 @@ A password goes from guarded memory to the socket, and from the socket to guarde
 
 1. It takes the real user and group IDs, because `passwd` starts it with the rights of root. For the real user root, it sends nothing.
 2. It turns off core dumps, and starts a limit of 20 seconds for the whole program.
-3. It compares `PAM_USER` with the name of the real user in `/etc/passwd`. For another account, such as in `su`, it sends nothing and ends with 0.
+3. It compares `PAM_USER` with the name of the real user in `/etc/passwd`. The first line with the name decides. For another account, such as in `su`, it sends nothing and ends with 0.
 4. It reads the password up to the end of its input. It never asks for one.
 5. It connects to `$XDG_RUNTIME_DIR/cifra/control`, or to `/run/user/<user ID>/cifra/control` without that variable. The socket must belong to the same user.
 6. It sends the request, and asks again while the daemon is busy.
@@ -82,7 +83,7 @@ A password goes from guarded memory to the socket, and from the socket to guarde
 - `unlock --pam` prints nothing.
 - `add-password --pam` prints one line when the keyring did not take the password. The line says what to do.
 - Root can change the password of another user. The line then says that the keyring keeps the old one.
-- A user who is not in `/etc/passwd`, such as one of a directory service, gets no unlock. `add-password --pam` says so.
+- For a user without a line in `/etc/passwd`, such as one of a directory service, the keyring does not follow the login. `add-password --pam` and `cifra status` say so. `cifra unlock` opens the keyring.
 - Another `PAM_TYPE` gives the exit status 2.
 
 ## When the keyring has another password
@@ -130,6 +131,7 @@ history: ok | failed (<kind>)
 healed: no | yes
 unsaved: no | yes (<kind>)
 key file update: ok | failed (<kind>)
+login: not followed (<reason>)
 last unlock: none | ok | wrong password | stale password | no store | refused (<reason>) | resources | failed
 last password change: none | ok | failed (<reason>)
 attention: <count>
@@ -150,6 +152,7 @@ attention: <count>
   - `last unlock: stale password` or `refused`. The reason names the file, also one in the directory that keeps a new store out.
   - `last password change: failed`. This stays until an unlock of the screen or a repair brings the keyring in step.
 - A stopped collection that an older file can bring back names `cifra recover`.
+- The line `login` is there only for a user without a line in `/etc/passwd`.
 - A data directory without a store has no lines for its files.
 
 Without a daemon, `cifra status` prints `daemon: not running` and the state of each file.

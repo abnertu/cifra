@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod accounts;
+
 use std::env;
 use std::fmt::{self, Display, Write};
 use std::ops::RangeInclusive;

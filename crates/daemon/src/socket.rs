@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{fs, process};
 
+use cifra_control::accounts::{ACCOUNTS, has_account};
 use cifra_control::{
     Answer, Code, HEAD, Kind, LARGEST_ANSWER, LENGTH, LONGEST_PASSWORD, Report, Request, SOCKET,
 };
@@ -17,10 +18,11 @@ use cifra_service::{Control, Ended, Locks};
 use cifra_store::vfs::{RealFs, Vfs};
 use cifra_store::{Error, Store, Unlocked};
 use rustix::io::Errno;
+use rustix::net::{RecvFlags, recv};
 use rustix::process::getuid;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout, timeout_at};
 
@@ -31,6 +33,9 @@ use crate::password::Passwords;
 const CONNECTIONS: usize = 16;
 /// The time for a whole request, and then for its answer.
 const PATIENCE: Duration = Duration::from_secs(5);
+
+/// The helper of PAM ends after this time, so nobody waits longer for an unlock of the screen.
+const HELPER_LIMIT: Duration = Duration::from_secs(20);
 
 /// The socket in its directory, which this daemon alone holds.
 pub struct Socket {
@@ -136,7 +141,9 @@ impl Daemon {
                     (connection, passwords) =
                         read_passwords(connection, kind, request.length(), end).await?;
                     match passwords {
-                        Ok(Some(passwords)) => self.take(kind, passwords, arrival).await,
+                        Ok(Some(passwords)) => {
+                            self.take(&mut connection, kind, passwords, arrival).await
+                        }
                         Ok(None) => (Code::Malformed, String::new()),
                         Err(fault) => (Code::Resources, fault.to_string()),
                     }
@@ -156,18 +163,29 @@ impl Daemon {
     ///
     /// An unlock of the screen waits for its turn here. Its arrival would be lost if the client
     /// asked again, and each lock and each new password after the arrival counts.
-    async fn take(&self, kind: Kind, passwords: Passwords, arrival: Instant) -> Outcome {
+    async fn take(
+        &self,
+        connection: &mut UnixStream,
+        kind: Kind,
+        passwords: Passwords,
+        arrival: Instant,
+    ) -> Outcome {
         let act = passwords.act;
         let Ok(seen) = self.control.locks().await else {
             return ended();
         };
         let turn = if kind == Kind::UnlockLogin {
-            self.turn.acquire().await.ok()
+            self.wait_for_turn(connection, arrival).await
         } else {
             self.turn.try_acquire().ok()
         };
         let (code, text) = if turn.is_none() {
+            // Nobody waits for a hash of these passwords any more.
+            drop(passwords);
+
             (Code::Busy, "busy: another unlock runs".to_owned())
+        } else if let Err(fault) = self.control.require_no_lock(seen).await {
+            (fault.code, fault.text)
         } else if kind == Kind::Unlock {
             self.hash_and_open(passwords.login, seen).await
         } else {
@@ -176,6 +194,32 @@ impl Daemon {
         self.record(kind, act, code, &text);
 
         (code, text)
+    }
+
+    /// Wait until no other request with a password runs. `None` when the client left, or when
+    /// its helper has ended.
+    async fn wait_for_turn(
+        &self,
+        connection: &mut UnixStream,
+        arrival: Instant,
+    ) -> Option<SemaphorePermit<'_>> {
+        let end = arrival + HELPER_LIMIT;
+        let turn = tokio::select! {
+            () = left(connection) => return None,
+            turn = timeout_at(end.into(), self.turn.acquire()) => turn.ok()?.ok()?,
+        };
+
+        // The runtime can hear of a closed connection after the turn.
+        let is_there = matches!(
+            recv(
+                &*connection,
+                &mut [0; 1],
+                RecvFlags::PEEK | RecvFlags::DONTWAIT
+            ),
+            Err(Errno::AGAIN)
+        );
+
+        is_there.then_some(turn)
     }
 
     /// Keep the result for the report.
@@ -300,6 +344,11 @@ impl Daemon {
             !is_locked,
         );
         report.extend(&store.lines);
+        if !fs::read(ACCOUNTS).is_ok_and(|accounts| has_account(&accounts, getuid().as_raw())) {
+            let state = format!("not followed ({ACCOUNTS} has no line for this user)");
+            report.add("login", state, false);
+        }
+
         let results = self.results();
         let (unlock, needs_person) = &results.unlock;
         report.add("last unlock", unlock, *needs_person);
@@ -313,6 +362,12 @@ impl Daemon {
 
         (Code::Done, report.to_string())
     }
+}
+
+/// Wait until the client closes its connection, or sends more than its request.
+async fn left(connection: &mut UnixStream) {
+    // Nothing follows a request, so the result does not matter.
+    let _ = connection.read(&mut [0; 1]).await;
 }
 
 /// The report of a login password that opens no slot.

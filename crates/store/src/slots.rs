@@ -278,6 +278,9 @@ impl Held {
 
     /// Write the next key file of an open collection, and bring both names in order.
     ///
+    /// The change must come from the key file that the collection knows. The daemon makes one
+    /// change at a time, and a lock stops it before this.
+    ///
     /// Returns the key file that is in use after this. The collection knows it too, so a later
     /// write-back does not bring a removed slot back.
     ///
@@ -313,15 +316,6 @@ impl Held {
         is_addition: bool,
     ) -> Result<(), Error> {
         self.require_place()?;
-        // One request with a password runs at a time, and a lock stops it before this place. So
-        // nothing should come here with an older key file. This check keeps a slot when it does.
-        let is_known = collection
-            .source_keys()
-            .is_some_and(|keys| keys.bytes == unlocked.chosen.file.bytes());
-        if !is_known {
-            return Err(Error::Changed);
-        }
-
         let mut pair = self.read_pair()?;
         if !pair.chooses(unlocked.chosen.file.bytes()) {
             // The disk lost a file that the memory has.

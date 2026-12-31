@@ -95,6 +95,15 @@ impl Control {
             .await
     }
 
+    /// Refuse when a lock arrived after `seen`, so that no hash runs for nothing.
+    ///
+    /// # Errors
+    ///
+    /// `Code::Superseded`.
+    pub async fn require_no_lock(&self, seen: Locks) -> Result<(), OpenFault> {
+        self.unless_locked(seen, |_| Ok(())).await
+    }
+
     async fn unless_locked(
         &self,
         seen: Locks,

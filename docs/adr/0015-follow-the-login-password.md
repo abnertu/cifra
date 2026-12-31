@@ -33,7 +33,7 @@ A login password that opens no slot vouches for nothing on the disk. So an addit
 
 An unlock of the screen with the old password can wait behind the addition of `passwd`. It would then remove the new password, and nobody would hear it. So the daemon compares the arrival of the unlock with the end of the last addition. After a later addition, the unlock removes nothing.
 
-An unlock waits in the daemon and not in the helper. A helper that asks again would lose the time of its arrival.
+An unlock waits in the daemon and not in the helper. A helper that asks again would lose the time of its arrival. The daemon drops a request whose helper has ended, so that old requests never delay a person.
 
 ### Take only the password of the real user
 
@@ -55,4 +55,4 @@ A creation writes `login.collection` and then the key files. A crash between the
 - With 8 slots, a new password removes the oldest slot that did not open last.
 - An unlock of the screen costs one hash for each slot until one opens. One hash takes 0.2 seconds on a desktop.
 - A program of the same user can add a password of its own to an open keyring.
-- A user of a directory service has no line in `/etc/passwd`, and the keyring does not follow the login.
+- A user of a directory service has no line in `/etc/passwd`, and the keyring does not follow the login. `passwd` and `status` say so.
