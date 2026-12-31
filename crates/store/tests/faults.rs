@@ -13,8 +13,8 @@ mod tests {
 
     use cifra_crypto::{Cost, Guarded, SecretBytes};
     use cifra_store::{
-        Applied, Change, Collection, CollectionFile, Error, FileState, Held, KeyFile, Meta, Reason,
-        Secret, Store, Unlocked,
+        Applied, Change, Collection, CollectionFile, Error, FileState, Held, KeyChange, KeyFile,
+        Meta, NewStore, Reason, Secret, Store, Unlocked,
     };
     use rustix::io::Errno;
 
@@ -543,8 +543,308 @@ mod tests {
     fn crash_at_each_point_of_a_new_store() {
         let passwords = Passwords::default();
         crash(&Files::new(), create, |state, returned| {
-            assert!(assert_created_or_nothing(state, &passwords) || !returned);
+            let is_there = assert_created_or_nothing(state, &passwords);
+            assert!(is_there || !returned);
+            if is_there {
+                return;
+            }
+
+            // The next creation starts from what the first one left.
+            let directory = FaultFs::with(state);
+            let store = hold(&directory);
+            let new = NewStore::make(&password("one"), Cost::FLOOR, TIME).unwrap();
+            let (unlocked, written) = store.fill_new(new).unwrap();
+            written.unwrap();
+            assert_no_rest(&directory, Fault::Short(0, None));
+            assert!(passwords.opens(&directory.files(), "one"));
+            assert!(store.collection("login", &unlocked).is_ok());
         });
+    }
+
+    #[test]
+    fn a_creation_removes_no_file_of_a_store() {
+        let (files, unlocked) = new_store();
+        let directory = FaultFs::with(&Files::new());
+        create(&hold(&directory)).unwrap();
+        let mut second = directory.files();
+        let store = hold(&directory);
+        let opened = store.unlock(&password("one")).unwrap();
+        let mut login = store.collection("login", &opened).unwrap();
+        // Without an item too, a second generation was in use.
+        apply(&store, &mut login, |_, _| Change::Label("another")).unwrap();
+        let used = directory.files()[LOGIN].clone();
+        let first = second.remove(LOGIN).unwrap();
+        let mut broken = first.clone();
+        flip(&mut broken);
+
+        // A first generation with an item comes from no creation.
+        let keys = KeyFile::parse(&files["keys"]).unwrap();
+        let mut filled =
+            Collection::create("login", "Login", keys.store_id(), unlocked.master(), TIME).unwrap();
+        filled
+            .insert(&meta("first"), &secret("first"), TIME)
+            .unwrap();
+        let filled = filled.encode().unwrap();
+
+        let alone = |name: &str, bytes: &[u8]| Files::from([(name.to_owned(), bytes.to_vec())]);
+        let mut with_history = alone(LOGIN, &first);
+        with_history.insert(PREV.to_owned(), files[LOGIN].clone());
+        for state in [
+            alone(LOGIN, &files[LOGIN]),
+            alone(LOGIN, &used),
+            alone(LOGIN, &filled),
+            alone(LOGIN, &broken),
+            alone(PREV, &first),
+            alone(&snapshot(1), &first),
+            alone("login.collection.refused.1", &first),
+            alone("other.collection", &first),
+            alone("notes", b"a file of a person"),
+            with_history,
+            second,
+        ] {
+            let directory = FaultFs::with(&state);
+            let store = hold(&directory);
+            assert!(!store.takes_a_store().unwrap(), "{:?}", state.keys());
+            assert!(matches!(create(&store), Err(Error::NotEmpty)));
+            assert!(directory.files() == state);
+        }
+    }
+
+    /// A key file with the password `one` and more, and what a change makes of it.
+    struct SlotWrite {
+        files: Files,
+        change: KeyChange,
+        /// The password that the change adds.
+        added: Option<&'static str>,
+    }
+
+    /// Each change of the slots. The password `one` opened the key file each time.
+    fn each_slot_write() -> Vec<SlotWrite> {
+        let (files, unlocked) = new_store();
+        let write = |files: &Files, change: &KeyChange| {
+            let directory = FaultFs::with(files);
+            let store = hold(&directory);
+            let mut login = store.collection("login", change.unlocked()).unwrap();
+            let (unlocked, result) = store.change_keys(&mut login, change.clone());
+            result.unwrap();
+
+            (directory.files(), unlocked)
+        };
+        let add = |unlocked: &Unlocked, text: &str| {
+            unlocked.clone().add_password(&password(text)).unwrap()
+        };
+
+        let first = add(&unlocked, "two");
+        let (two, opened) = write(&files, &first);
+        let mut full = (two.clone(), opened.clone());
+        for number in 2..8 {
+            full = write(&full.0, &add(&full.1, &format!("password {number}")));
+        }
+
+        let mut stale = two.clone();
+        stale.insert("keys.copy".to_owned(), files["keys.copy"].clone());
+        let mut broken = two.clone();
+        flip(broken.get_mut("keys").unwrap());
+        let mut missing = two.clone();
+        missing.remove("keys");
+        let reopen = |files: &Files| {
+            Store::on(FaultFs::with(files))
+                .unlock(&password("one"))
+                .unwrap()
+        };
+
+        let mut writes = vec![
+            SlotWrite {
+                files,
+                change: first,
+                added: Some("two"),
+            },
+            SlotWrite {
+                change: add(&full.1, "nine"),
+                files: full.0,
+                added: Some("nine"),
+            },
+        ];
+        writes.extend([two, stale, broken, missing].map(|files| SlotWrite {
+            change: reopen(&files).keep_only().unwrap(),
+            files,
+            added: None,
+        }));
+
+        writes
+    }
+
+    #[test]
+    fn crash_at_each_point_of_a_slot_write() {
+        let passwords = Passwords::default();
+        for SlotWrite {
+            files,
+            change,
+            added,
+        } in each_slot_write()
+        {
+            crash(
+                &files,
+                |store| {
+                    let mut login = store.collection("login", change.unlocked())?;
+
+                    store.change_keys(&mut login, change.clone()).1
+                },
+                |state, returned| {
+                    assert!(state[LOGIN] == files[LOGIN]);
+                    assert!(passwords.opens(state, "one"));
+                    if returned {
+                        assert_equal_key_files(state);
+                        assert!(added.is_none_or(|added| passwords.opens(state, added)));
+                        assert_eq!(passwords.opens(state, "two"), added == Some("two"));
+                    }
+
+                    // The next login ends what the crash left.
+                    let directory = FaultFs::with(state);
+                    let store = hold(&directory);
+                    let opened = store.unlock(&password("one")).unwrap();
+                    let mut login = store.collection("login", &opened).unwrap();
+                    let (_, result) = store.change_keys(&mut login, opened.keep_only().unwrap());
+                    result.unwrap();
+                    let rest = directory.files();
+                    assert_equal_key_files(&rest);
+                    assert_eq!(KeyFile::parse(&rest["keys"]).unwrap().slots(), 1);
+                    assert!(passwords.opens(&rest, "one"));
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn fault_at_each_point_of_a_slot_write() {
+        let passwords = Passwords::default();
+        for SlotWrite {
+            files,
+            change,
+            added,
+        } in each_slot_write()
+        {
+            fail(
+                &files,
+                |store| {
+                    let login = store.collection("login", change.unlocked()).unwrap();
+
+                    (login, change.unlocked().clone())
+                },
+                |store, (login, unlocked)| {
+                    let (now, result) = store.change_keys(login, change.clone());
+                    *unlocked = now;
+
+                    result
+                },
+                |directory, (mut login, unlocked), result| {
+                    let now = directory.files();
+                    assert!(passwords.opens(&now, "one"));
+                    if result.is_ok() {
+                        assert_durable(directory, |state| {
+                            assert_equal_key_files(state);
+
+                            added.is_none_or(|added| passwords.opens(state, added))
+                        });
+                    }
+
+                    // The keyring takes a change, and a write-back brings the same key file.
+                    let store = hold(directory);
+                    apply(&store, &mut login, |_, _| Change::Remove(1)).unwrap();
+                    let keys = chosen(&directory.files()).cloned();
+                    for name in KEY_FILES {
+                        directory.remove(name);
+                    }
+
+                    apply(&store, &mut login, |_, _| Change::Remove(2)).unwrap();
+                    assert!(chosen(&directory.files()) == keys.as_ref());
+                    let (_, result) = store.change_keys(&mut login, unlocked.keep_only().unwrap());
+                    result.unwrap();
+                    let rest = directory.files();
+                    assert_equal_key_files(&rest);
+                    assert_eq!(KeyFile::parse(&rest["keys"]).unwrap().slots(), 1);
+                    assert!(passwords.opens(&rest, "one"));
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn a_password_that_opens_already_is_durable() {
+        let (files, unlocked) = new_store();
+        let passwords = Passwords::default();
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        let mut login = store.collection("login", &unlocked).unwrap();
+        let two = password("two");
+        directory.arm(Some(Fault::Each("sync directory", Errno::IO)));
+        let change = unlocked.add_password(&two).unwrap();
+        let (unlocked, result) = store.change_keys(&mut login, change);
+        assert!(result.is_err());
+        assert_eq!(unlocked.slots(), 2);
+
+        // The same password again changes no slot, and its answer still needs the disk.
+        directory.arm(None);
+        let change = unlocked.add_password(&two).unwrap();
+        let (unlocked, result) = store.change_keys(&mut login, change);
+        result.unwrap();
+        assert_eq!(unlocked.slots(), 2);
+        assert_durable(&directory, |state| {
+            assert_equal_key_files(state);
+
+            passwords.opens(state, "two")
+        });
+        let whole = directory.files();
+        directory.arm(Some(Fault::Each("sync directory", Errno::IO)));
+        let change = unlocked.add_password(&two).unwrap();
+        assert!(store.change_keys(&mut login, change).1.is_err());
+        assert!(directory.files() == whole);
+    }
+
+    #[test]
+    fn a_better_key_file_stays() {
+        let (files, unlocked) = new_store();
+        let change = unlocked.clone().add_password(&password("two")).unwrap();
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        let mut login = store.collection("login", &unlocked).unwrap();
+        store.change_keys(&mut login, change.clone()).1.unwrap();
+        let newest = directory.files();
+        let newer = newest["keys"].clone();
+        let (other, _) = new_store();
+        let mut later = files["keys"].clone();
+        later[8] = 2;
+
+        // The first generation of another store is older than this second one.
+        let mut foreign = newest.clone();
+        foreign.insert("keys.copy".to_owned(), other["keys"].clone());
+        let directory = FaultFs::with(&foreign);
+        let store = hold(&directory);
+        let opened = store.unlock(&password("one")).unwrap();
+        let mut login = store.collection("login", &opened).unwrap();
+        let (_, result) = store.change_keys(&mut login, opened.keep_only().unwrap());
+        assert!(matches!(result, Err(Error::Occupied { .. })), "{result:?}");
+        assert!(directory.files() == foreign);
+
+        for (name, bytes) in [
+            ("keys.copy", &newer),
+            ("keys.copy", &other["keys"]),
+            ("keys.copy", &later),
+            ("keys", &newer),
+            ("keys", &later),
+        ] {
+            let mut files = files.clone();
+            files.insert(name.to_owned(), bytes.clone());
+            for change in [&change, &unlocked.clone().keep_only().unwrap()] {
+                let directory = FaultFs::with(&files);
+                let store = hold(&directory);
+                let mut login = store.collection("login", &unlocked).unwrap();
+                let (now, result) = store.change_keys(&mut login, change.clone());
+                assert!(result.is_err());
+                assert_eq!(now.slots(), 1);
+                assert!(directory.files() == files, "{name}");
+            }
+        }
     }
 
     /// The result of a change whose fault can be in the history alone.

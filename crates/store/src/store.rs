@@ -5,6 +5,7 @@ use std::io;
 use std::ops::Deref;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
+use std::sync::Arc;
 
 use cifra_crypto::{Cost, Guarded, MasterKey};
 use rustix::io::Errno;
@@ -29,7 +30,7 @@ pub enum KeyFileName {
     Copy,
 }
 
-const KEY_FILES: [KeyFileName; 2] = [KeyFileName::Keys, KeyFileName::Copy];
+pub(crate) const KEY_FILES: [KeyFileName; 2] = [KeyFileName::Keys, KeyFileName::Copy];
 
 impl KeyFileName {
     /// The name of the file.
@@ -128,7 +129,7 @@ pub fn numbers(generation: u64, count: usize, unit: &str) -> String {
 }
 
 /// One key file as it is on the disk.
-enum Candidate {
+pub(crate) enum Candidate {
     Whole(KeyFile),
     Refused(Reason),
     Missing,
@@ -147,19 +148,20 @@ impl Candidate {
 }
 
 /// The key file that a reader uses, and the state of the other one.
-struct Chosen {
-    file: KeyFile,
-    name: KeyFileName,
-    other: FileState,
+#[derive(Clone)]
+pub(crate) struct Chosen {
+    pub file: KeyFile,
+    pub name: KeyFileName,
+    pub other: FileState,
     /// The stamp of each name that holds the bytes of `file`, `keys` first.
-    stamps: [Option<Stamp>; 2],
+    pub stamps: [Option<Stamp>; 2],
 }
 
 /// Both key files as they are on the disk.
-struct Pair {
-    keys: Candidate,
-    copy: Candidate,
-    stamps: [Option<Stamp>; 2],
+pub(crate) struct Pair {
+    pub keys: Candidate,
+    pub copy: Candidate,
+    pub stamps: [Option<Stamp>; 2],
 }
 
 impl Pair {
@@ -168,7 +170,7 @@ impl Pair {
     /// The copy is for a `keys` that is missing or broken. It never stands in for a `keys` of a
     /// later version, and no caller tries it after a wrong password: an old copy would open
     /// with a removed password.
-    fn choose(self) -> Result<Chosen, Error> {
+    pub fn choose(self) -> Result<Chosen, Error> {
         let stamps = self.stamps;
         let (name, file, other) = match (self.keys, self.copy) {
             (Candidate::Whole(file), copy) => (KeyFileName::Keys, file, copy),
@@ -229,7 +231,7 @@ impl Pair {
 
     /// Refuse a change while one of the files is of a later version, or while `keys` is
     /// unreadable. The change would write over it.
-    fn allow_write(&self) -> Result<(), Error> {
+    pub fn allow_write(&self) -> Result<(), Error> {
         // The error can pass, and the file can be newer than the copy in use.
         if matches!(self.keys, Candidate::Refused(Reason::Unreadable)) {
             return Err(Error::KeysUnreadable);
@@ -246,10 +248,11 @@ impl Pair {
 }
 
 /// The open key file.
+#[derive(Clone)]
 pub struct Unlocked {
-    master: MasterKey,
-    slot: usize,
-    chosen: Chosen,
+    pub(crate) master: Arc<MasterKey>,
+    pub(crate) slot: usize,
+    pub(crate) chosen: Chosen,
 }
 
 impl Unlocked {
@@ -281,20 +284,30 @@ impl Unlocked {
     }
 }
 
-/// The first files of a store.
-struct NewStore {
-    keys: KeyFile,
+/// The first files of a store, which nothing wrote yet.
+pub struct NewStore {
+    pub(crate) keys: KeyFile,
+    pub(crate) master: Arc<MasterKey>,
     login: Collection,
 }
 
 impl NewStore {
-    fn make(password: &Guarded, cost: Cost, time: u64) -> Result<Self, Error> {
+    /// Compute the first files of a store with one password.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Invalid` for a password of another length, and `Error::Fault`.
+    pub fn make(password: &Guarded, cost: Cost, time: u64) -> Result<Self, Error> {
         let (keys, master) =
             KeyFile::create(password, cost).map_err(|failure| Error::of_file("keys", failure))?;
         let login = Collection::create("login", "Login", keys.store_id(), &master, time)
             .map_err(|failure| Error::of_file("login.collection", failure))?;
 
-        Ok(Self { keys, login })
+        Ok(Self {
+            keys,
+            master: Arc::new(master),
+            login,
+        })
     }
 }
 
@@ -476,7 +489,7 @@ impl Store {
             .map_err(|failure| Error::of_file(chosen.name.as_str(), failure))?;
 
         Ok(Unlocked {
-            master,
+            master: Arc::new(master),
             slot,
             chosen,
         })
@@ -501,7 +514,10 @@ impl Store {
     }
 
     /// The file name, the bytes and the stamp of a collection.
-    fn read_collection(&self, name: &str) -> Result<(String, Vec<u8>, Option<Stamp>), Error> {
+    pub(crate) fn read_collection(
+        &self,
+        name: &str,
+    ) -> Result<(String, Vec<u8>, Option<Stamp>), Error> {
         // Another name could lead out of the directory.
         if !collection_file::is_name(name) {
             return Err(Error::Invalid("no collection can have this name"));
@@ -596,15 +612,7 @@ impl Store {
             .map_err(Error::at("list the data directory"))
     }
 
-    fn require_empty(&self) -> Result<(), Error> {
-        if self.names()?.is_empty() {
-            Ok(())
-        } else {
-            Err(Error::NotEmpty)
-        }
-    }
-
-    fn read_pair(&self) -> Result<Pair, Error> {
+    pub(crate) fn read_pair(&self) -> Result<Pair, Error> {
         let mut stamps = [None; 2];
         let read = |name: KeyFileName, stamp: &mut Option<Stamp>| {
             let bytes =
@@ -756,9 +764,12 @@ impl Held {
         self.fill_with(NewStore::make(password, cost, time)?)
     }
 
-    fn fill_with(&self, NewStore { keys, mut login }: NewStore) -> Result<(), Error> {
+    pub(crate) fn fill_with(&self, new: NewStore) -> Result<(), Error> {
+        let NewStore {
+            keys, mut login, ..
+        } = new;
         self.require_place()?;
-        self.require_empty()?;
+        self.clear_rest()?;
 
         self.write_collection(&mut login)?;
 
@@ -986,7 +997,7 @@ impl Held {
     ///
     /// Those of [`Held::require_key_file`], or the first error of a write when no key file is
     /// safe on the disk.
-    fn write_back_keys(&self, collection: &mut Collection) -> Result<(), Error> {
+    pub(crate) fn write_back_keys(&self, collection: &mut Collection) -> Result<(), Error> {
         let Some(keys) = collection.source_keys() else {
             return Ok(());
         };
@@ -1191,7 +1202,7 @@ impl Held {
     }
 
     /// Sync the directory, so that a power loss keeps each rename.
-    fn sync(&self) -> Result<(), io::Error> {
+    pub(crate) fn sync(&self) -> Result<(), io::Error> {
         self.files.sync_directory().map_err(Into::into)
     }
 

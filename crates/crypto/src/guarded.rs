@@ -34,6 +34,9 @@ pub struct Guarded {
 // SAFETY: the value owns its memory, and no thread keeps a state for it.
 unsafe impl Send for Guarded {}
 
+// SAFETY: `fill` is the only writer, and it ends before the value exists. Each later access reads.
+unsafe impl Sync for Guarded {}
+
 impl Guarded {
     /// Take `capacity` bytes, let `write` fill them and return their count, and close them.
     ///

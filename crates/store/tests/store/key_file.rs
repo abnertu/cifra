@@ -122,16 +122,25 @@ fn each_change_keeps_the_other_slots() {
     let (mut file, master) = create("password 0");
     for number in 1..8 {
         let text = format!("password {number}");
-        let next = file
-            .with_slot_added(&master, &password(&text), Cost::FLOOR)
-            .unwrap();
+        let (next, kept) = file.with_password(&master, 0, &password(&text)).unwrap();
+        assert_eq!(kept, 0);
         assert_eq!(next.generation(), file.generation() + 1);
         assert_eq!(slots(&next)[..number], slots(&file));
         file = next;
     }
 
-    let ninth = file.with_slot_added(&master, &password("password 8"), Cost::FLOOR);
-    assert!(matches!(ninth, Err(Failure::Limit(_))));
+    // In a full file, the oldest slot but the kept one goes, and the new one comes last.
+    for (keep, gone) in [(0, 1), (1, 0), (7, 0)] {
+        let (next, kept) = file
+            .with_password(&master, keep, &password("password 8"))
+            .unwrap();
+        let mut old = slots(&file);
+        let slot = old[keep];
+        old.remove(gone);
+        assert_eq!(slots(&next)[..7], old);
+        assert_eq!(slots(&next)[kept], slot);
+        assert_eq!(next.slots(), 8);
+    }
 
     // The last slot opens too, and gives the same master key.
     let (found, index) = read_with(file.bytes(), &password("password 7")).unwrap();

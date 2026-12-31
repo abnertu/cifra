@@ -197,25 +197,33 @@ impl KeyFile {
         self.next(&slots, master)
     }
 
-    /// Add a slot for `password`.
+    /// Add a slot for `password` with the cost of the slot at `keep`. Returns the new place of
+    /// that slot too.
+    ///
+    /// In a full file, the oldest slot but `keep` goes. The new one comes to the end, so the
+    /// place of a slot stays its age.
     ///
     /// # Errors
     ///
-    /// Those of [`KeyFile::with_slot_replaced`], and `Failure::Invalid` for a ninth slot.
-    pub fn with_slot_added(
+    /// Those of [`KeyFile::with_slot_replaced`].
+    pub fn with_password(
         &self,
         master: &MasterKey,
+        keep: usize,
         password: &Guarded,
-        cost: Cost,
-    ) -> Result<Self, Failure> {
-        if self.slots.len() >= limits::SLOTS {
-            return Err(Failure::Limit("a key file has at most 8 slots"));
+    ) -> Result<(Self, usize), Failure> {
+        let cost = self.slots.get(keep).ok_or(NO_SLOT)?.cost;
+        let mut slots = self.slots.clone();
+        let mut place = keep;
+        if slots.len() >= limits::SLOTS {
+            let oldest = usize::from(keep == 0);
+            slots.remove(oldest);
+            place = keep.saturating_sub(usize::from(oldest < keep));
         }
 
-        let mut slots = self.slots.clone();
         slots.push(Slot::seal(&self.store_id, master, password, cost)?);
 
-        self.next(&slots, master)
+        Ok((self.next(&slots, master)?, place))
     }
 
     /// Remove each slot but the one at `index`.

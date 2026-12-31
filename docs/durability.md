@@ -117,6 +117,24 @@ An older file still holds an item that a change removed. The last snapshot goes 
 - A current file of a later version stays, and the command refuses.
 - Cifra never removes a `.refused.<n>`. `status` and `verify` do not check it.
 
+### The passwords of the key file
+
+The daemon keeps the key file in step with the login password. One rule comes first: **a slot goes only after another password opened the store.**
+
+- A new password gets a slot of its own. No slot goes, unless the file has 8. Then the oldest one goes, but never the one that opened last.
+- A login password that opens a slot of a locked keyring is the one to keep. The daemon removes each other slot.
+- An open keyring that does not know the login password adds it. The next unlock from the disk removes the others.
+- After a write, the memory holds the new key file too. A later write-back then brings no removed slot back.
+- After a failed write, the password that opened last still opens the store, and the memory has the slots that a reader would find.
+
+A login password also repairs the pair, because it opened the bytes in use. The daemon writes over a name that is missing, broken or an older `keys.copy`. It writes neither file in these states:
+
+- `keys.copy` is whole and not older, or has another store ID.
+- `keys.copy` or `keys` is of a later version, or the system cannot read it.
+- A reader would choose another file than the one in memory.
+
+A password from a terminal repairs nothing. It can be an old one that opens an old `keys.copy` beside a broken newer `keys`.
+
 ### When a step fails
 
 - **A failure before the rename is complete** leaves the old state in memory and on the disk. The client gets an error, and no signal goes out.
@@ -128,7 +146,7 @@ An older file still holds an item that a change removed. The last snapshot goes 
 
 The current name always points to a file that was synced before it got that name. So a crash leaves a whole file, with the old state or the new one.
 
-A password change writes `keys` and then `keys.copy`. It syncs the directory after each rename. So it never leaves a `keys.copy` that is newer than `keys`.
+Each change of the slots writes `keys` and then `keys.copy`. It syncs the directory after each rename. So it never leaves a `keys.copy` that is newer than `keys`.
 
 ## How the tests prove it
 

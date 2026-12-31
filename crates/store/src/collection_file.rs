@@ -710,16 +710,24 @@ impl Collection {
     ) {
         if let Some(source) = &mut self.source {
             source.stamp = stamp;
-            source.keys = Some(KeySource {
-                bytes: keys.to_vec(),
-                stamps,
-            });
         }
+
+        self.set_keys(keys, stamps);
     }
 
     /// The key file that opened. `None` before the first unlock of a new store.
     pub(crate) fn source_keys(&self) -> Option<&KeySource> {
         self.source.as_ref()?.keys.as_ref()
+    }
+
+    /// Record the next key file of the store.
+    pub(crate) fn set_keys(&mut self, keys: &[u8], stamps: [Option<Stamp>; 2]) {
+        if let Some(source) = &mut self.source {
+            source.keys = Some(KeySource {
+                bytes: keys.to_vec(),
+                stamps,
+            });
+        }
     }
 
     /// Record that a key file is in its place again.

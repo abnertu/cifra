@@ -43,7 +43,7 @@ pub enum Error {
         /// The name.
         file: String,
     },
-    /// `init` found a file.
+    /// The directory of a new store holds a file that no stopped creation left.
     NotEmpty,
     /// The new file is in place, and a power loss can bring the old one back.
     NotDurable(io::Error),
@@ -79,6 +79,20 @@ impl Error {
             step,
             error: error.into(),
         }
+    }
+}
+
+impl Error {
+    /// Whether no slot opened with the password.
+    #[must_use]
+    pub fn is_password(&self) -> bool {
+        matches!(
+            self,
+            Self::Refused {
+                reason: Reason::Password,
+                ..
+            }
+        )
     }
 }
 
@@ -118,10 +132,9 @@ impl fmt::Display for Error {
             Self::Directory => formatter.write_str(
                 "the data directory must belong to you and have mode 0700, without a link",
             ),
-            Self::NotEmpty => formatter.write_str(
-                "the data directory holds files. If an `cifra init` stopped there and `keys` \
-                 does not exist, remove the directory and try again",
-            ),
+            Self::NotEmpty => {
+                formatter.write_str("the data directory holds files that no new store may replace")
+            }
             Self::NotDurable(error) => write!(
                 formatter,
                 "not durable: the new file is in place, but a power loss can bring the old one \
