@@ -19,7 +19,7 @@ mod refusal;
 mod store;
 pub mod vfs;
 
-pub use collection_file::{Change, Collection, CollectionFile, ItemInfo};
+pub use collection_file::{Change, Collection, CollectionFile, ItemInfo, LockedView};
 pub use error::Error;
 pub use key_file::KeyFile;
 pub use parts::{Meta, Secret};

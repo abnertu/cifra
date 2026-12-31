@@ -112,6 +112,33 @@ impl Header {
         data
     }
 
+    /// The IDs of the items that have each of these pairs.
+    ///
+    /// The search opens nothing, so it is the same for an open and a locked collection.
+    fn search<'item, 'pair>(
+        &self,
+        items: impl Iterator<Item = (u64, &'item [[u8; 32]])>,
+        pairs: impl IntoIterator<Item = (&'pair str, &'pair str)>,
+    ) -> Vec<u64> {
+        let asked = pairs
+            .into_iter()
+            .map(|(name, value)| {
+                let pair = parts::encode_pair(name, value)?;
+
+                Ok(index_hash(&self.index_salt, &pair))
+            })
+            .collect::<Result<Vec<_>, Failure>>();
+        // No item can have a pair that is too long to encode.
+        let Ok(asked) = asked else {
+            return Vec::new();
+        };
+
+        items
+            .filter(|(_, hashes)| asked.iter().all(|hash| hashes.binary_search(hash).is_ok()))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// The hashes of the attributes as they stand in the file.
     fn index(&self, meta: &Meta) -> Result<Vec<[u8; 32]>, Failure> {
         let mut hashes = meta
@@ -213,6 +240,14 @@ impl StoredItem {
         })
     }
 
+    fn info(&self) -> ItemInfo {
+        ItemInfo {
+            id: self.id,
+            created: self.created,
+            modified: self.modified,
+        }
+    }
+
     /// The number of bytes that `write` adds.
     fn size(&self) -> usize {
         self.hashes
@@ -258,6 +293,73 @@ fn read_part(fields: &mut Cursor<'_>, largest: usize) -> Result<Sealed, Reason> 
         nonce,
         bytes: fields.take(size)?.to_vec(),
     })
+}
+
+/// What a collection file shows without a key. Nothing authenticates it.
+pub struct LockedView {
+    header: Header,
+    /// Each item with the hashes of its attributes.
+    items: Vec<(ItemInfo, Vec<[u8; 32]>)>,
+}
+
+impl LockedView {
+    fn new(header: Header, items: &[Arc<StoredItem>]) -> Self {
+        let items = items
+            .iter()
+            .map(|item| (item.info(), item.hashes.clone()))
+            .collect();
+
+        Self { header, items }
+    }
+
+    /// The label.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.header.label
+    }
+
+    /// The seconds since 1970 at the creation.
+    #[must_use]
+    pub fn created(&self) -> u64 {
+        self.header.created
+    }
+
+    /// The seconds since 1970 at the last change.
+    #[must_use]
+    pub fn modified(&self) -> u64 {
+        self.header.modified
+    }
+
+    /// The count of the writes.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.header.generation
+    }
+
+    /// The items, ascending by ID.
+    #[must_use]
+    pub fn items(&self) -> impl ExactSizeIterator<Item = ItemInfo> {
+        self.items.iter().map(|(info, _)| *info)
+    }
+
+    /// The item with this ID.
+    #[must_use]
+    pub fn item(&self, id: u64) -> Option<ItemInfo> {
+        let place = self.items.binary_search_by_key(&id, |(info, _)| info.id);
+
+        self.items.get(place.ok()?).map(|(info, _)| *info)
+    }
+
+    /// The IDs of the items that have each of these pairs, ascending.
+    #[must_use]
+    pub fn search<'a>(&self, pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<u64> {
+        let items = self
+            .items
+            .iter()
+            .map(|(info, hashes)| (info.id, hashes.as_slice()));
+
+        self.header.search(items, pairs)
+    }
 }
 
 /// A collection file that passed the checks without a key, but the comparison with its place.
@@ -361,6 +463,12 @@ impl<'a> CollectionFile<'a> {
         }
 
         Ok(collection)
+    }
+
+    /// What the file shows without a key.
+    #[must_use]
+    pub fn view(&self) -> LockedView {
+        LockedView::new(self.header.clone(), &self.items)
     }
 
     /// The ID that separates the keys of this file from those of each other one.
@@ -576,11 +684,47 @@ impl Collection {
     /// The items, ascending by ID.
     #[must_use]
     pub fn items(&self) -> impl ExactSizeIterator<Item = ItemInfo> {
-        self.state.items.iter().map(|item| ItemInfo {
-            id: item.id,
-            created: item.created,
-            modified: item.modified,
-        })
+        self.state.items.iter().map(|item| item.info())
+    }
+
+    /// The item with this ID.
+    #[must_use]
+    pub fn item(&self, id: u64) -> Option<ItemInfo> {
+        self.find(id).ok().map(StoredItem::info)
+    }
+
+    /// The IDs of the items that have each of these pairs, ascending. This opens nothing.
+    #[must_use]
+    pub fn search<'a>(&self, pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<u64> {
+        let items = self
+            .state
+            .items
+            .iter()
+            .map(|item| (item.id, item.hashes.as_slice()));
+
+        self.state.header.search(items, pairs)
+    }
+
+    /// The first item that has exactly the attributes of `meta`. This opens nothing.
+    ///
+    /// # Errors
+    ///
+    /// `Failure::Limit` for a pair that does not encode.
+    pub fn find_same(&self, meta: &Meta) -> Result<Option<u64>, Failure> {
+        let hashes = self.state.header.index(meta)?;
+
+        Ok(self
+            .state
+            .items
+            .iter()
+            .find(|item| item.hashes == hashes)
+            .map(|item| item.id))
+    }
+
+    /// Drop the keys and the sealed parts, and keep what the file shows without a key.
+    #[must_use]
+    pub fn lock(self) -> LockedView {
+        LockedView::new(self.state.header, &self.state.items)
     }
 
     /// Open the label and the attributes of an item.
@@ -761,11 +905,13 @@ impl Collection {
     }
 
     fn find(&self, id: u64) -> Result<&StoredItem, Failure> {
-        self.state
-            .items
-            .iter()
+        let items = &self.state.items;
+
+        items
+            .binary_search_by_key(&id, |item| item.id)
+            .ok()
+            .and_then(|place| items.get(place))
             .map(|item| &**item)
-            .find(|item| item.id == id)
             .ok_or(Failure::Invalid("the collection has no item with this ID"))
     }
 
