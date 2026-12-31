@@ -58,6 +58,7 @@ Operculum is a Secret Service provider in Rust. It is not ready for real secrets
 
 - Load the `code-quality` skill before you change code.
 - Run `just fmt`, then `just check`, after each change.
+- Run `just docs` after you change a D-Bus interface, its comments or the options of the daemon. The clients read these comments as introspection data.
 - Stage each new file before a Nix command. A flake sees tracked files only.
 - Run a heavy Nix build in its own memory scope, such as `systemd-run --user --scope -p MemoryMax=10G`.
 

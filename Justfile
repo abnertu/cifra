@@ -11,7 +11,7 @@ check:
 # Format each file and apply the safe lint fixes. Run it in `nix develop`, or run `nix fmt`.
 fmt:
     cargo fmt --all
-    python3 scripts/blank-lines.py --fix tests
+    python3 scripts/blank-lines.py --fix scripts/reference.py tests
     ruff check --fix --exit-zero .
     ruff format .
     nixfmt flake.nix
@@ -20,6 +20,11 @@ fmt:
     taplo fmt
     just --unstable --fmt
     xmllint --format --output tests/interop/bus.conf tests/interop/bus.conf
+
+# Generate the references in docs/reference/ from a debug build. Run it in `nix develop`.
+docs *options:
+    cargo build
+    TEST_DAEMON="{{ justfile_directory() }}/target/debug/operculumd --ephemeral" python3 -B scripts/reference.py {{ options }}
 
 # Run one file of the interop tests against a debug build, such as `just interop clients`. Run it in `nix develop`.
 interop name *options:

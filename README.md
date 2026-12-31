@@ -56,6 +56,8 @@ Use synthetic secrets only. The daemon loses each item when it ends.
    exit
    ```
 
+The [reference](docs/reference/) lists each option and each member of the D-Bus interfaces.
+
 The private bus starts no other program, so these commands cannot reach your keyring. The checks also run Git, Python `secretstorage` and `busctl` against the daemon.
 
 ## License

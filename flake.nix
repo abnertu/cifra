@@ -86,12 +86,17 @@
         let
           inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) operculum;
           sourceCheck =
-            name: script:
-            pkgs.runCommand "operculum-${name}" { nativeBuildInputs = sourceTools pkgs; } ''
-              cd ${self}
-              ${script}
-              touch "$out"
-            '';
+            name: hint: script:
+            pkgs.runCommand "operculum-${name}"
+              {
+                nativeBuildInputs = sourceTools pkgs;
+                failureHook = "echo ${pkgs.lib.escapeShellArg hint} >&2";
+              }
+              ''
+                cd ${self}
+                ${script}
+                touch "$out"
+              '';
           # Run one file of the interop tests against the daemon on a private bus.
           interop =
             name:
@@ -155,6 +160,18 @@
           # The race needs a second core, and the builders of Nix have it.
           first-call = interop "first-call";
 
+          # The committed references are those of the daemon.
+          docs-reference =
+            pkgs.runCommand "operculum-docs-reference"
+              {
+                nativeBuildInputs = interopTools pkgs;
+                TEST_DAEMON = "${operculum}/bin/operculumd --ephemeral";
+              }
+              ''
+                python -B ${self}/scripts/reference.py --check
+                touch "$out"
+              '';
+
           python-types =
             pkgs.runCommand "operculum-python-types"
               {
@@ -166,10 +183,10 @@
                 touch "$out"
               '';
 
-          source-format = sourceCheck "source-format" ''
+          source-format = sourceCheck "source-format" "A file is not formatted. Run `just fmt`." ''
             cargo fmt --all --check
             ruff format --no-cache --check .
-            python scripts/blank-lines.py tests
+            python scripts/blank-lines.py scripts/reference.py tests
             nixfmt --check flake.nix
             rumdl fmt --no-cache --check .
             yamlfmt -lint .github .yamlfmt .yamllint.yml
@@ -178,7 +195,7 @@
             xmllint --format tests/interop/bus.conf | diff - tests/interop/bus.conf
           '';
 
-          source-lint = sourceCheck "source-lint" ''
+          source-lint = sourceCheck "source-lint" "Fix each finding. `just fmt` applies the safe fixes." ''
             ruff check --no-cache .
             statix check .
             deadnix --fail .
