@@ -743,9 +743,11 @@ impl Collection {
         self.history_pending = is_pending;
     }
 
-    /// Make the next generation go above this one.
-    pub(crate) fn raise_floor(&mut self, generation: u64) {
-        self.floor = self.floor.max(generation);
+    /// Make the next generation and the next item ID go above those of another file.
+    pub(crate) fn raise_numbers(&mut self, numbers: Numbers) {
+        self.floor = self.floor.max(numbers.generation);
+        let next_id = &mut self.state.header.next_id;
+        *next_id = numbers.next_id.max(*next_id);
     }
 
     /// Whether a key file came back since the last call.
@@ -769,10 +771,12 @@ impl Collection {
 
     /// Take this content as the newest one, above each generation and each item ID that was.
     pub(crate) fn restore(&mut self, generation: u64, next_id: u64, time: u64) {
-        self.raise_floor(generation);
-        let header = &mut self.state.header;
-        header.next_id = header.next_id.max(next_id);
-        header.modified = time;
+        self.raise_numbers(Numbers {
+            generation,
+            next_id,
+            modified: time,
+        });
+        self.state.header.modified = time;
     }
 
     /// The state for a report.

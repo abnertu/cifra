@@ -82,15 +82,17 @@ On a disk that hangs, a stop waits for the disk too, because one thread does all
 `<name>.collection.snapshot.<generation>` is the last file of a day, also a copy.
 
 - The first change on another UTC day writes it, before `.prev`. The day of a file is in its header, at the last change.
-- 7 whole snapshots stay, those with the highest generations. A change that wrote one removes the others, after the sync of the directory.
+- 7 whole snapshots stay, those with the highest generations. A change that wrote one removes the others, after the sync of the directory. `cifra recover` removes none, so more than 7 can stay until then.
 - A refused snapshot does not count. Cifra never removes it and never writes over it. `cifra status` and `cifra verify` report it.
 - When something else has the name of a new snapshot, the change goes on without the snapshot. `cifra status` then shows `history: failed`.
 - A snapshot can fail, or a crash can come between it and the change. The first change after an unlock or after a fault then makes it from `.prev`, and syncs the directory before it replaces `.prev`.
-- On a full disk, the change removes a copy that it wrote and tries again: first the snapshot, then `.prev` when a snapshot has its content. The history never takes the room of a change, and the only file with a generation stays.
+- On a full disk, the change removes a copy that it wrote and tries again: first the snapshot, then `.prev`. The history never takes the room of a change.
+- When the write of `.prev` failed, that snapshot is the only copy of the file before the change. It then becomes `.prev` and is not removed. The generation that `.prev` had is lost, unless a snapshot has it.
+- After a failed snapshot, two generations can each have only one file. When the room holds one of them, that of the old `.prev` stays, and the file before the change is lost.
 
 A person can put an old `<name>.collection` back while the daemon is down. Then these rules hold:
 
-- The first change after an unlock reads each older file and checks its MAC. The new generation goes above all of them, so two files with different content never share a generation. A file with a wrong MAC does not count.
+- The first change after an unlock reads each older file and checks its MAC. The new generation goes above all of them, so two files with different content never share a generation. The next item ID goes above theirs too, so no new item gets the ID of another one. A file with a wrong MAC does not count.
 - `.prev` can be the only file with the newest content. So the first change makes a snapshot of a `.prev` above the current file, and syncs the directory before it replaces `.prev`. The change that wrote a snapshot does not remove it.
 - When something else has the name of that snapshot, `.prev` stays, and `cifra status` shows `history: failed` until a person moves the other file away.
 
@@ -103,7 +105,6 @@ An older file still holds an item that a change removed. The last snapshot goes 
 1. Take the lock, and open each part of the older file with the password. A refused file does not come back.
 2. Give the current file a second name, and sync the directory. A whole file gets the name of its snapshot, as a copy. A broken one gets the link `<file>.refused.<n>` with the lowest free number, unless one of these names has its bytes already.
 3. Write the new file as [each change](#the-write-of-one-change) does.
-4. Remove the snapshots beyond 7, but not the one from step 2.
 
 - To undo a recovery, recover the snapshot from step 2. `.prev` stays as it was.
 - A crash in each step leaves the current file or the new one in its place. The same command works again.

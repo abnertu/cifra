@@ -782,6 +782,43 @@ mod tests {
     }
 
     #[test]
+    fn an_old_file_gives_no_id_again() {
+        let (old, unlocked) = new_store();
+        let directory = FaultFs::with(&old);
+        let store = hold(&directory);
+        let mut login = store.collection("login", &unlocked).unwrap();
+        let (item, value) = (meta("new"), secret("new"));
+        let insert = Change::Insert(&item, &value);
+        let mut last = 0;
+        for _ in 0..3 {
+            last = store.apply(&mut login, insert, TIME).unwrap().id;
+        }
+
+        // The last ID is in the current file alone, so a further change brings it to `.prev`.
+        touch(&store, &mut login, TIME);
+        directory.put(LOGIN, &old[LOGIN]);
+        // The MAC of this one does not hold.
+        let wrong = with_number(&old[LOGIN], NEXT_ID, 1 << 40);
+        directory.put(&snapshot(1 << 40), &wrong);
+        let files = directory.files();
+        for is_insert_first in [true, false] {
+            let directory = FaultFs::with(&files);
+            let store = hold(&directory);
+            let mut login = store.collection("login", &unlocked).unwrap();
+            if !is_insert_first {
+                touch(&store, &mut login, TIME);
+                login = store.collection("login", &unlocked).unwrap();
+            }
+
+            assert_eq!(
+                store.apply(&mut login, insert, TIME).unwrap().id,
+                last + 1,
+                "{is_insert_first}"
+            );
+        }
+    }
+
+    #[test]
     fn a_full_disk_takes_the_snapshot_and_not_the_change() {
         let (files, unlocked) = after_days(2);
         let mut failed = files.clone();
@@ -789,7 +826,7 @@ mod tests {
         let size = files[LOGIN].len();
         let large = secret(&"x".repeat(size * 3));
         // The first change after a failed snapshot writes two of them.
-        for files in [files, failed] {
+        for (files, is_whole) in [(files, true), (failed, false)] {
             for change in [
                 Change::Label("Login"),
                 Change::Replace(1, None, Some(&large)),
@@ -814,8 +851,26 @@ mod tests {
                     assert!(state.keys().all(|name| !name.starts_with('.')));
                     // The snapshot that comes from `.prev` is the only file with its generation.
                     assert!(state.values().any(|bytes| *bytes == files[PREV]));
+                    // Two such generations can need more room than there is.
+                    if is_whole {
+                        assert!(state.values().any(|bytes| *bytes == files[LOGIN]), "{room}");
+                    }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_full_disk_without_prev_takes_the_change() {
+        let (mut files, unlocked) = after_days(2);
+        files.remove(PREV);
+        let size = files[LOGIN].len();
+        for quarters in 4..=12 {
+            let directory = FaultFs::with(&files);
+            let store = hold(&directory);
+            let mut login = store.collection("login", &unlocked).unwrap();
+            directory.leave_room(size * quarters / 4);
+            touch(&store, &mut login, TIME + 3 * DAY);
         }
     }
 
@@ -892,7 +947,7 @@ mod tests {
         let mut left = state.iter().filter(|(name, _)| !name.starts_with('.'));
         let old = files.get(LOGIN);
         assert!(old.is_none_or(|old| left.any(|(_, bytes)| bytes == old)));
-        assert!(snapshots(state).len() >= 7);
+        assert!(snapshots(files).is_subset(&snapshots(state)));
         assert!(
             state
                 .keys()
@@ -953,14 +1008,9 @@ mod tests {
                 &files,
                 |_| (),
                 |store, ()| recover(store, &unlocked),
-                |directory, (), result| {
+                |directory, (), _| {
                     let state = directory.files();
                     assert_nothing_lost(&files, &state);
-                    // A power loss can take the new file, so each older one is there.
-                    if matches!(result, Err(Error::NotDurable(_))) {
-                        assert!(snapshots(&files).is_subset(&snapshots(&state)));
-                    }
-
                     // Without the new file, a whole old one is in its place.
                     if CollectionFile::parse(files.get(LOGIN).map_or(&[], Vec::as_slice)).is_ok() {
                         let found = generation(&state, LOGIN);
@@ -990,6 +1040,11 @@ mod tests {
         assert!(!directory.files().contains_key(&name));
         recover(&store, &unlocked).unwrap();
         assert!(directory.files()[&name] == files[LOGIN]);
+        assert_eq!(snapshots(&directory.files()).len(), 8);
+        // The next change that writes a snapshot removes those beyond 7.
+        let mut login = store.collection("login", &unlocked).unwrap();
+        touch(&store, &mut login, TIME + 10 * DAY);
+        assert_eq!(snapshots(&directory.files()).len(), 7);
     }
 
     #[test]

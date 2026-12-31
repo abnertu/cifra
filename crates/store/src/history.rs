@@ -3,7 +3,7 @@
 //! A file of the history is a copy with its own sync, and never a second name of the current
 //! file. One bad block then takes one of them.
 
-use std::io;
+use std::{io, mem};
 
 use rustix::io::Errno;
 
@@ -141,17 +141,23 @@ impl Store {
         }))
     }
 
-    /// The highest generation of the whole older files, for the next one to go above it. It is 0
-    /// without such a file.
-    pub(crate) fn highest_generation(&self, collection: &Collection) -> Result<u64, Error> {
-        let mut highest = 0;
+    /// Make the next generation and the next item ID go above those of each whole older file. A
+    /// person can have put an old current file back. This reads the files only for the first
+    /// change, or after a fault of the history.
+    ///
+    /// An insert takes its ID from the collection, so this comes before the change.
+    pub(crate) fn raise_numbers(&self, collection: &mut Collection) -> Result<(), Error> {
+        if collection.source().is_none() || !collection.is_history_pending() {
+            return Ok(());
+        }
+
         for (name, _) in self.history(collection)? {
             if let Some(older) = self.older(&name, collection)? {
-                highest = highest.max(older.numbers.generation);
+                collection.raise_numbers(older.numbers);
             }
         }
 
-        Ok(highest)
+        Ok(())
     }
 }
 
@@ -159,8 +165,11 @@ impl Store {
 pub struct Kept {
     /// The snapshots that this change wrote.
     snapshots: Vec<String>,
-    /// The files to give up on a full disk, the last one first. Another file has the bytes of each.
+    /// The files to give up on a full disk, the last one first.
     copies: Vec<String>,
+    /// Whether the last of these is a snapshot that alone has the bytes of the current file,
+    /// because the write of `.prev` failed.
+    is_only_copy: bool,
     /// The first fault.
     result: Result<(), Error>,
 }
@@ -187,6 +196,7 @@ impl Held {
         let mut kept = Kept {
             snapshots: Vec::new(),
             copies: Vec::new(),
+            is_only_copy: false,
             result: Ok(()),
         };
         let prev = Kind::Prev.name(file);
@@ -205,12 +215,14 @@ impl Held {
             }
         }
 
+        let mut has_snapshot = false;
         if day(collection.modified()) != day(old.numbers.modified) {
             let name = Kind::Snapshot(old.numbers.generation).name(file);
             match self.write_snapshot(file, &name, &old.bytes) {
                 Ok(true) => {
                     kept.snapshots.push(name.clone());
                     kept.copies.push(name);
+                    has_snapshot = true;
                 }
                 Ok(false) => {}
                 Err(error) => kept.note(Err(error)),
@@ -219,7 +231,9 @@ impl Held {
 
         // `.prev` can be the only file with its generation.
         if is_prev_free {
-            kept.note(self.write_history(file, &prev, &old.bytes));
+            let written = self.write_history(file, &prev, &old.bytes);
+            kept.is_only_copy = has_snapshot && written.is_err();
+            kept.note(written);
         }
 
         kept
@@ -277,7 +291,10 @@ impl Held {
     }
 
     /// Remove a copy from a full disk, so that the change has its room. Returns whether one went.
-    pub(crate) fn drop_copy(&self, kept: &mut Kept, error: &Error) -> bool {
+    ///
+    /// A snapshot that alone has the bytes of the current file takes the place of the older
+    /// `.prev`. That makes the same room.
+    pub(crate) fn drop_copy(&self, file: &str, kept: &mut Kept, error: &Error) -> bool {
         let Error::Io { step, error } = error else {
             return false;
         };
@@ -289,8 +306,18 @@ impl Held {
         let Some(name) = kept.copies.pop() else {
             return false;
         };
+        let prev = Kind::Prev.name(file);
+        let is_only_copy = mem::take(&mut kept.is_only_copy);
         // The next try tells whether this made room.
-        let _ = self.files.unlink(&name);
+        if is_only_copy && self.files.rename(&name, &prev).is_ok() {
+            // Without an older `.prev`, no room came from this. The change comes before its copy.
+            if !kept.copies.contains(&prev) {
+                kept.copies.push(prev);
+            }
+        } else {
+            let _ = self.files.unlink(&name);
+        }
+
         kept.snapshots.retain(|snapshot| *snapshot != name);
         kept.note(Err(Error::Io {
             step,
@@ -316,9 +343,9 @@ impl Held {
         kept.result
     }
 
-    /// Remove the whole snapshots beyond the newest ones, but not `spared`. The change or the
-    /// `recover` just wrote these, and their numbers can be low.
-    pub(crate) fn prune(&self, collection: &Collection, spared: &[String]) -> Result<(), Error> {
+    /// Remove the whole snapshots beyond the newest ones, but not `spared`. The change just
+    /// wrote these, and their numbers can be low.
+    fn prune(&self, collection: &Collection, spared: &[String]) -> Result<(), Error> {
         let mut snapshots = Vec::new();
         for (name, kind) in self.history(collection)? {
             if kind != Kind::Prev

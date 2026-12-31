@@ -846,13 +846,14 @@ impl Held {
         change: Change<'_>,
         time: u64,
     ) -> Result<Applied, Error> {
+        let raised = self.raise_numbers(collection);
         let before = collection.state();
         let file = format!("{}{SUFFIX}", collection.name());
         let applied = collection
             .change(change, time)
             .map_err(|failure| Error::of_file(&file, failure))
             .and_then(|id| {
-                let written = self.write(collection)?;
+                let written = self.write(collection, raised)?;
 
                 Ok(Applied {
                     id,
@@ -898,7 +899,10 @@ impl Held {
         }
 
         // This compares the files again, as before each write.
-        self.write(collection).map(|written| Some(written.durable))
+        let raised = self.raise_numbers(collection);
+
+        self.write(collection, raised)
+            .map(|written| Some(written.durable))
     }
 
     /// Write a collection with the changes that it has in memory. This raises its generation.
@@ -908,15 +912,24 @@ impl Held {
     /// Those of [`Held::apply`], and `Error::NotDurable`. The collection keeps its changes. A fault
     /// of the history is no error here.
     pub fn write_collection(&self, collection: &mut Collection) -> Result<(), Error> {
-        self.write(collection)?.durable.map_err(Error::NotDurable)
+        let raised = self.raise_numbers(collection);
+
+        self.write(collection, raised)?
+            .durable
+            .map_err(Error::NotDurable)
     }
 
-    fn write(&self, collection: &mut Collection) -> Result<Written, Error> {
+    /// `raised` is the result of [`Store::raise_numbers`]. Its fault is one of the history.
+    fn write(
+        &self,
+        collection: &mut Collection,
+        raised: Result<(), Error>,
+    ) -> Result<Written, Error> {
         if collection.is_replaced() {
             return Err(Error::Changed);
         }
 
-        let written = self.try_write(collection);
+        let written = self.try_write(collection, raised);
         if matches!(written, Err(Error::Changed)) {
             collection.set_replaced();
         }
@@ -924,18 +937,16 @@ impl Held {
         written
     }
 
-    fn try_write(&self, collection: &mut Collection) -> Result<Written, Error> {
+    fn try_write(
+        &self,
+        collection: &mut Collection,
+        raised: Result<(), Error>,
+    ) -> Result<Written, Error> {
         let file = format!("{}{SUFFIX}", collection.name());
         self.require_place()?;
         self.write_back_keys(collection)?;
         let current = self.compare(&file, collection)?;
         let is_first = collection.is_history_pending();
-        let floor = match &current {
-            Current::Same(_) | Current::Lost if is_first => self.highest_generation(collection),
-            _ => Ok(0),
-        };
-        let floor = floor.map(|floor| collection.raise_floor(floor));
-
         let bytes = collection
             .encode()
             .map_err(|failure| Error::of_file(&file, failure))?;
@@ -946,7 +957,7 @@ impl Held {
         };
         let mut replaced = self.replace(&file, &bytes);
         while let (Err(error), Some(kept)) = (&replaced, &mut kept)
-            && self.drop_copy(kept, error)
+            && self.drop_copy(&file, kept, error)
         {
             // When this fails too, the first error is the one that tells the reason.
             replaced = self.replace(&file, &bytes).or(replaced);
@@ -956,7 +967,7 @@ impl Held {
         // The file is in place also when its directory is not durable.
         collection.set_written(&bytes, stamp);
         let is_durable = durable.is_ok();
-        let history = kept.map(|kept| floor.and(self.finish(kept, collection, is_durable)));
+        let history = kept.map(|kept| raised.and(self.finish(kept, collection, is_durable)));
         if let Some(history) = &history {
             collection.set_history_pending(history.is_err());
         }

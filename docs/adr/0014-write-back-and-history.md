@@ -59,6 +59,7 @@ A heal keeps nothing. The daemon has no checked bytes of the file that the disk 
 - A change writes two whole files and syncs three times. The first one of a day writes a third file.
 - The first change after an unlock reads each older file.
 - The directory needs room for 10 files of the size of the collection: 7 snapshots, `.prev`, the current file and a new one.
+- `cifra recover` removes no snapshot, so that a wrong choice costs nothing. Its own one stays beside the 7 until the next change that writes one.
 - A lost `keys.copy` beside a foreign `keys` gets the bytes of the memory. They can hold a removed password.
 - A change still needs a key file that a reader would choose. Otherwise it is refused, as in ADR 0012.
 - Nothing helps when both files decay while the keyring is locked.

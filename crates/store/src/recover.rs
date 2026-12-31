@@ -29,8 +29,7 @@ pub struct Recovered {
     /// The files whose numbers did not count. The current file is missing, or the header of a
     /// broken file does not parse or leaves too little room.
     pub uncounted: BTreeSet<String>,
-    /// The first fault after the new file got its place: `Error::NotDurable`, or one of the
-    /// removal of old snapshots.
+    /// `Error::NotDurable`, when the last sync failed after the new file got its place.
     pub result: Result<(), Error>,
 }
 
@@ -234,10 +233,7 @@ impl Held {
         collection.set_written(&bytes, None);
 
         Ok(Recovered {
-            // Until the new file is durable, each older one stays.
-            result: durable
-                .map_err(Error::NotDurable)
-                .and_then(|()| self.prune(&collection, before.as_slice())),
+            result: durable.map_err(Error::NotDurable),
             current: collection.report(name),
             before,
             uncounted: counters.uncounted,

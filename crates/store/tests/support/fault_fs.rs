@@ -444,6 +444,8 @@ impl Vfs for FaultFs {
 
     fn same_place(&self) -> Result<bool, Errno> {
         let mut state = self.state();
+        // A change looks at its history before this call.
+        state.in_history = false;
         state.call("same place")?;
 
         Ok(!state.moved)
