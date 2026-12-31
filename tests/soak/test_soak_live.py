@@ -371,6 +371,20 @@ class Soak(unittest.TestCase):
         place.rmdir()
         self.assert_fault("cifra")
 
+    def test_a_marker_without_an_output(self) -> None:
+        self.run_until(2)
+        assert self.process and self.process.stdout
+        # When memory is short, a line for the journal fails like the marker.
+        self.process.stdout.close()
+        place = self.root / ".fault.json.new"
+        place.mkdir()
+        os.kill(self.daemon(), signal.SIGABRT)
+        time.sleep(3)
+        place.rmdir()
+        self.process.wait(30)
+        self.process = None
+        self.assertIn('"class": "cifra"', self.report())
+
     def test_an_error_of_the_program(self) -> None:
         self.run_until(2)
         # The ledger cannot be replaced, and the marker still can be written.

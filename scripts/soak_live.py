@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
@@ -577,8 +577,10 @@ class Live(Run):
                 (self.home / RESERVE).unlink(missing_ok=True)
                 write_synced(self.home / FAULT, {"class": classify(evidence)} | evidence)
             except OSError as fault:
-                # Memory can be short for a moment.
-                print(f"soak: no marker yet: {fault!r}", file=sys.stderr)
+                # Memory can be short for a moment, and then this line can fail too.
+                with suppress(OSError):
+                    print(f"soak: no marker yet: {fault!r}", file=sys.stderr, flush=True)
+
                 time.sleep(1)
             else:
                 return
