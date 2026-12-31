@@ -1,9 +1,14 @@
-//! The cryptography of the store, over libsodium, and the type that holds a secret in memory.
+//! The cryptography of the store, over libsodium, and the types that hold a secret in memory.
 //!
-//! libsodium does each computation. It is the only crate with `unsafe` code.
+//! libsodium does each computation. This crate gives it the lengths, keeps the keys in guarded
+//! memory and keeps the kinds of keys apart. It is the only crate with `unsafe` code.
 
 #![warn(clippy::arithmetic_side_effects)]
 
+mod cost;
+#[allow(unsafe_code)] // The guarded memory of libsodium has raw pointers.
+mod guarded;
+mod keys;
 mod secret;
 #[allow(unsafe_code)] // The calls of libsodium.
 mod sodium;
@@ -12,20 +17,29 @@ mod sys;
 
 use std::fmt;
 
+pub use cost::Cost;
+pub use guarded::{Guarded, memory_locked};
+pub use keys::{Kek, MacKey, MasterKey, SealKey, Sealed};
 pub use secret::SecretBytes;
 pub use sodium::{init, random};
 
-/// A failure of the library. It says nothing about a password.
+/// A failure of the library or of the system. It says nothing about a password.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
     /// libsodium does not start, or its sizes are not those of this program.
     Library,
+    /// The system does not give the memory.
+    Resources,
+    /// The cost of a password hash is outside its limits.
+    Cost,
 }
 
 impl fmt::Display for Fault {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Library => "libsodium does not start or has other sizes",
+            Self::Resources => "resources: the system does not give the memory",
+            Self::Cost => "the cost of the password hash is outside its limits",
         })
     }
 }
@@ -36,4 +50,10 @@ impl std::error::Error for Fault {}
 #[must_use]
 pub fn checksum(bytes: &[u8]) -> [u8; 32] {
     sodium::hash(&[], bytes)
+}
+
+/// The salted hash of an encoded attribute pair.
+#[must_use]
+pub fn index_hash(salt: &[u8; 16], pair: &[u8]) -> [u8; 32] {
+    sodium::hash(salt, pair)
 }

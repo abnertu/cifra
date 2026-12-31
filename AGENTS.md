@@ -10,7 +10,8 @@ Operculum is a Secret Service provider in Rust. It is not ready for real secrets
 - Never connect a build or a test to the session bus of the user. Start a private bus with a temporary `HOME`, `XDG_RUNTIME_DIR` and `XDG_DATA_HOME`.
 - Never read a file below `~/.local/share/keyrings`.
 - Keep the guard that refuses the bus of a login session until the gates of [ADR 0008](docs/adr/0008-gates-for-real-secrets.md) pass. A promise alone does not keep real secrets out.
-- Give each secret the type `SecretBytes`. It has no `Display`, no `Clone` and a redacted `Debug`, so no format string can print it.
+- Give each key and each password the type `Guarded`, or a key type over it. No function gives their bytes out of the crate `crypto`.
+- Give each other secret the type `SecretBytes`. It has no `Display`, no `Clone` and a redacted `Debug`, so no format string can print it.
 
 ## Code
 
@@ -53,6 +54,7 @@ Operculum is a Secret Service provider in Rust. It is not ready for real secrets
 - Run throwaway tests freely to check your work.
 - Keep throwaway tests out of the repo unless they meet the bar above.
 - Test through the D-Bus interface, the command line or a public crate function.
+- Test the known answers of libsodium inside the crate `crypto`. No public function takes the bytes of a key.
 - See each new test fail before you write the code.
 
 ## Validation
