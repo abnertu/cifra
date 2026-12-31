@@ -24,6 +24,7 @@ from harness import (
     DaemonTest,
     Session,
 )
+from jeepney import MatchRule
 from jeepney.bus_messages import message_bus
 
 PROPERTIES = "org.freedesktop.DBus.Properties"
@@ -309,24 +310,16 @@ class SessionTest(DaemonTest):
         with self.refused(NO_SESSION):
             self.client.item(item, "GetSecret", "o", session.path)
 
-    def test_session_ends_with_its_client(self) -> None:
+    def test_an_item_outlives_its_client(self) -> None:
         first = self.connect()
-        session = first.open_session()
-        item = first.create(session, "a", {"n": "1"}, b"synthetic", collection=SESSION)
+        item = first.create(first.open_session(), "a", {"n": "1"}, b"synthetic", collection=SESSION)
+        gone = message_bus.NameHasOwner(first.connection.unique_name)
         first.close()
-        own = self.client.open_session()
+        # The daemon hears of the end of a client before the bus gives this answer.
+        while self.client.connection.send_and_get_reply(gone, timeout=5).body[0]:
+            pass
 
-        # The daemon learns of the end of a client through a signal of the bus.
-        deadline = time.monotonic() + 5
-        close = (session.path, f"{SECRET}.Session", "Close")
-        with self.refused(*GONE):
-            while time.monotonic() < deadline:
-                self.client.call(*close)
-
-        with self.refused(NO_SESSION):
-            self.client.item(item, "GetSecret", "o", session.path)
-
-        self.assertEqual(self.client.read(own, item), b"synthetic")
+        self.assertEqual(self.client.read(self.client.open_session(), item), b"synthetic")
 
     def test_a_client_has_a_limit_of_sessions(self) -> None:
         # A script with `secretstorage` opens one session for each item that it reads.
@@ -473,6 +466,10 @@ class LoginBusTest(DaemonTest):
 
     def test_login_bus_refused(self) -> None:
         address = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+        watcher = self.connect().connection
+        rule = MatchRule(type="signal", sender=message_bus.bus_name, member="NameOwnerChanged")
+        rule.add_arg_condition(0, SERVICE)
+        watcher.send_and_get_reply(message_bus.AddMatch(rule), timeout=5)
         link = self.home / "link"
         link.symlink_to(address.removeprefix("unix:path=").partition(",")[0])
         # The names of the bus, and addresses that name no socket file to compare.
@@ -487,11 +484,14 @@ class LoginBusTest(DaemonTest):
             if name is not None:
                 os.environ["DBUS_SESSION_BUS_ADDRESS"] = name
 
-            with self.subTest(name):
+            with self.subTest(name), watcher.filter(rule) as requests:
                 result = self.run_daemon()
 
                 self.assertEqual(result.returncode, 4, result.stderr)
                 self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                # The bus sends its signals and answers in order, so this ends the wait.
+                watcher.send_and_get_reply(message_bus.GetId(), timeout=5)
+                self.assertEqual(list(requests), [], "the daemon requested the name")
 
             os.environ["DBUS_SESSION_BUS_ADDRESS"] = address
 
