@@ -27,7 +27,13 @@ systemd can pass a socket as a numbered descriptor or as standard input. A numbe
 
 ### The daemon waits, and does not end
 
-A daemon that ends while the name is taken starts again with each client, until systemd stops the unit. So it stays, opens no file of the store, and answers each call at once with an error. `status` names the cause.
+A daemon that ends while the name is taken would start again with each client. So it stays, opens no file of the store, and answers each call at once with an error. `status` names the cause.
+
+### The units have no start limit
+
+By default, systemd starts a unit at most 5 times within 10 seconds, and after 100 milliseconds each time. A fault that lasts one second would then stop `cifra.service` and `cifra.socket`, and the keyring would be gone until the next login. Restarts by a person or by an update count too.
+
+So both units have no limit, and a new start after a crash waits for 2 seconds.
 
 ### The sandbox keeps each directive of the list
 

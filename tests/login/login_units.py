@@ -20,14 +20,13 @@ def run(vm: Vm) -> None:
         by_hand,
         dbus,
         activation,
+        many_starts,
         moved_store,
         name_taken,
         sandbox,
         other_user,
         no_trace,
     ):
-        # systemd refuses the sixth start within 10 seconds, and the subtests start more often.
-        control(vm, "reset-failed", "cifra.service")
         with vm.subtest(f"{subtest.__name__}: {subtest.__doc__}"):
             subtest(vm)
 
@@ -138,6 +137,39 @@ def name_taken(vm: Vm) -> None:
 
     vm.succeed("pkill -f own_name.py")
     vm.wait_for_report(lambda report: "waiting" not in report)
+    check_open(vm)
+
+
+def many_starts(vm: Vm) -> None:
+    """neither restarts nor a fault that lasts take the keyring away"""
+    for _ in range(8):
+        control(vm, "restart", "cifra.socket", "cifra.service")
+
+    check_open(vm)
+
+    # A daemon that ends at each start, until its cause is gone. A client waits meanwhile.
+    override = f"{RUNTIME}/systemd/user/cifra.service.d"
+    program = "test -e %t/repaired && exec cifrad --listen-on-stdin"
+    vm.alice("mkdir", "-p", override)
+    vm.alice(
+        "sh",
+        "-c",
+        f"cat > {override}/fault.conf",
+        text=f"[Service]\nExecStart=\nExecStart=/bin/sh -c '{program}'\nEnvironment=PATH={vm.path}\n",
+    )
+    control(vm, "daemon-reload")
+    vm.alice("systemctl", "--user", "restart", "cifra.service", status=None)
+    vm.alice("sh", "-c", "cifra status > /dev/null 2>&1 &")
+    count = vm.as_alice(
+        "systemctl", "--user", "show", "--value", "--property=NRestarts", "cifra.service"
+    )
+    vm.machine.wait_until_succeeds(f"test $({count}) -ge 7", timeout=60)
+    vm.alice("touch", f"{RUNTIME}/repaired")
+    check_open(vm)
+
+    vm.alice("rm", "-r", override, f"{RUNTIME}/repaired")
+    control(vm, "daemon-reload")
+    control(vm, "restart", "cifra.service")
     check_open(vm)
 
 

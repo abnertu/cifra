@@ -24,6 +24,8 @@ pkgs.runCommand "cifra-fixture"
     socket = ''
       [Unit]
       Description=Control socket of the keyring Cifra
+      # A unit at its start limit stays down, and the keyring would be gone until the next login.
+      StartLimitIntervalSec=0
 
       [Socket]
       ListenStream=%t/cifra/control
@@ -43,6 +45,8 @@ pkgs.runCommand "cifra-fixture"
       # On Arch Linux, only dbus.socket sets the address of the bus.
       Requires=cifra.socket dbus.socket
       After=cifra.socket dbus.socket
+      # As for the socket. `RestartSec` slows a daemon that ends at each start.
+      StartLimitIntervalSec=0
 
       [Service]
       # The daemon can wait for its name, so `dbus` would run into the time limit of a start.
@@ -53,6 +57,7 @@ pkgs.runCommand "cifra-fixture"
       StandardError=journal
       Environment=XDG_DATA_HOME=%D
       Restart=on-failure
+      RestartSec=2
       # The guard refused the bus, and a new start would get the same answer.
       RestartPreventExitStatus=4
       TimeoutStopSec=30
