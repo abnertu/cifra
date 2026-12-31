@@ -1,6 +1,6 @@
 # Cifra
 
-A Secret Service provider for Linux desktop sessions without a desktop environment.
+An encrypted keyring for the passwords of your Linux applications.
 
 [![Validate](https://github.com/abnertu/cifra/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/abnertu/cifra/actions/workflows/validate.yml?query=branch%3Amain)
 
@@ -9,6 +9,8 @@ A Secret Service provider for Linux desktop sessions without a desktop environme
 ## Goal
 
 Programs such as Git and Chromium store passwords through the [Secret Service API](https://specifications.freedesktop.org/secret-service/latest/). Cifra will provide that API and open the keyring with the password of the lock screen.
+
+It is made for window managers such as Hyprland and Sway, which have no keyring of their own. GNOME and KDE Plasma have one.
 
 It will protect stored secrets against a stolen disk and against a crash. It cannot protect them against another program of the same user while the keyring is open. The [threat model](docs/threat-model.md) gives the details.
 

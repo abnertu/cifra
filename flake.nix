@@ -1,5 +1,5 @@
 {
-  description = "A Secret Service provider for desktop sessions without a desktop environment";
+  description = "An encrypted keyring for the passwords of your Linux applications";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
