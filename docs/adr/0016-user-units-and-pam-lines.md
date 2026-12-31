@@ -44,6 +44,8 @@ So both units have no limit. A daemon that fails at each start would then write 
 
 A NixOS machine and an Arch Linux container showed that the daemon can write, link, lock and serve with each directive in `nix/sandbox.nix`.
 
+- The root is empty, and `nix/sandbox.nix` and the unit name each path in it. A list of hidden paths would miss the next socket in `/run` or `/tmp`.
+- The daemon sees the whole of `$XDG_DATA_HOME`, except `keyrings`. With its own directory alone, it would not see that a person moved the store away, and would write on into it.
 - The daemon writes only to the directory of the store. The rest of `$XDG_DATA_HOME` holds units and D-Bus files, which the session starts outside of the sandbox.
 - `cifra.socket` makes the directory of the store. The service cannot do it, because its sandbox needs the directory first.
 - The check `login-units` runs a probe with these directives. Without one of them, the probe reaches something more. Only `SystemCallArchitectures` has no such evidence, because the probe has no program of another architecture.

@@ -127,6 +127,7 @@ class Container(Vm):
     """Arch Linux in a container. It has no first terminal and no restart."""
 
     path = "/usr/bin"
+    absent = frozenset({"resolver", "Nix daemon", "device", "interfaces", "key"})
     group = 1000
 
     def log_in(self) -> None:
@@ -176,6 +177,9 @@ def container(fixture: str) -> Iterator[Podman]:
         "SYS_ADMIN",
         "--volume",
         "/nix/store:/nix/store:ro",
+        # A unit with its own processes needs a new `/proc`, and the kernel refuses that beside a masked one.
+        "--security-opt",
+        "unmask=/proc/*",
     ]
     subprocess.run(["podman", "rm", "--force", "--ignore", NAME], check=True)
     command = ["podman", "run", *options, IMAGE, "bash", "-c", PREPARE, "prepare", fixture]

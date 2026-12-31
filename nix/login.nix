@@ -197,7 +197,11 @@ in
   # A person logs in on a terminal here, so the user manager starts with the login.
   checks.login-unlock = check "login-unlock" { };
 
-  checks.login-units = check "login-units" { users.users.alice.linger = true; };
+  checks.login-units = check "login-units" {
+    users.users.alice.linger = true;
+    # The probe asks for its socket.
+    services.resolved.enable = true;
+  };
 
   checks.login-faults = check "login-faults" {
     users.users.alice = {
@@ -215,7 +219,11 @@ in
         # The share of the host does not come back after a suspend, and this image does.
         useNixStoreImage = true;
       };
-      services.gnome.gnome-keyring.enable = true;
+      services = {
+        gnome.gnome-keyring.enable = true;
+        # The probe asks for its socket.
+        resolved.enable = true;
+      };
       # The test driver sets a panic, and one subtest needs a kill for memory.
       boot.kernel.sysctl."vm.panic_on_oom" = lib.mkForce 0;
       security.pam.services.login.enableGnomeKeyring = true;

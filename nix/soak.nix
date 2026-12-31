@@ -8,12 +8,9 @@
   commit,
 }:
 let
-  # The path in `ReadWritePaths` and `BindPaths`, and the root of the run.
+  # The root of the run.
   root = "%S/cifra-soak";
-  sandbox = import ./sandbox.nix {
-    home = "tmpfs";
-    directory = root;
-  };
+  sandbox = import ./sandbox.nix { inherit pkgs; };
   program = pkgs.writeShellScript "cifra-soak" ''
     export PATH=${pkgs.lib.makeBinPath [ pkgs.dbus ]}
     export TEST_CIFRAD=${cifra}/bin/cifrad TEST_CIFRA=${cifra}/bin/cifra
@@ -40,9 +37,10 @@ pkgs.runCommand "cifra-soak"
       StateDirectory=cifra-soak
       StateDirectoryMode=0700
       ${builtins.concatStringsSep "\n" sandbox}
-      # The home is empty here, but for the root. `ProtectHome` also hides /run/user, which has the bus
-      # of the session and the control socket of the other keyring.
+      # Of the home, only the root of the run.
       BindPaths=${root}
+      # The names of the other processes of the user are out of sight too.
+      PrivatePIDs=yes
 
       [Install]
       WantedBy=default.target

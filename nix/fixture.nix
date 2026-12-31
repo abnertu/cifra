@@ -12,12 +12,7 @@ let
     };
   });
   out = placeholder "out";
-  sandbox = import ./sandbox.nix {
-    home = "read-only";
-    # Only the store. The rest of `$XDG_DATA_HOME` holds units and D-Bus files, which the session
-    # starts outside of this sandbox. `cifra.socket` makes the directory of the store first.
-    directory = "%D/cifra";
-  };
+  sandbox = import ./sandbox.nix { inherit pkgs; };
   pam = import ./pam.nix {
     inherit (pkgs) lib;
     cifra = "${out}/bin/cifra";
@@ -71,6 +66,15 @@ pkgs.runCommand "cifra-fixture"
       RestartPreventExitStatus=4
       TimeoutStopSec=30
       ${builtins.concatStringsSep "\n" sandbox}
+      # Of the runtime directory, only the bus of the session.
+      BindPaths=%t/bus
+      # Of the home, only the directory of the data, and only the store in it can be written. The rest
+      # of it holds units and D-Bus files, which the session starts outside of this sandbox. With the
+      # store alone, the daemon would not see that a person moved it away, and write on into it.
+      BindReadOnlyPaths=%D
+      # `+` stands for the root of the sandbox.
+      ReadWritePaths=+%D/cifra
+      InaccessiblePaths=-+%D/keyrings
     '';
 
     # A bus without systemd would run `Exec`. The daemon needs its unit, so that program fails.

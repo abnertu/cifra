@@ -42,7 +42,12 @@ NixOS writes the stack of `passwd` itself. `pam_unix` is `sufficient` there, whi
 - When `cifra status` shows `waiting: name-taken`, another program owns the name:
   1. Stop the unit of that program. The daemon then takes the name.
   2. Mask that unit, so that it does not start again.
-- The service runs in a sandbox. It writes only to the directory of the store, `$XDG_DATA_HOME/cifra`, and it opens only Unix sockets. It cannot read `$XDG_DATA_HOME/keyrings`, where gnome-keyring keeps its files.
+- The service runs in a sandbox with an empty root. Only these paths are in it:
+  - The bus of the session, the sockets of the journal and `/etc/passwd`.
+  - `$XDG_DATA_HOME`, without `keyrings`, where gnome-keyring keeps its files. Only the directory of the store, `$XDG_DATA_HOME/cifra`, can be written.
+  - `/nix/store`, `/proc`, `/sys` and a small `/dev` without the terminals.
+- The service cannot read a key in a keyring of the kernel, such as a ticket of Kerberos.
+- `$XDG_DATA_HOME` must be below `/home`. The service does not start with another place, or when the kernel gives no user namespace.
 - The sandbox needs the directory of the store at each start. After you move that directory away, run `systemctl --user restart cifra.socket`, which makes a new one.
 - 2 seconds after a crash, systemd starts the service again, and the keyring is locked. `journalctl --user --unit=cifra.service` shows why the service ended.
 

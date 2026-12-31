@@ -56,6 +56,8 @@ class Vm:
     ready = SOCKET
     # The primary group of alice.
     group = 100
+    # What the probe of the soak finds nowhere on this machine.
+    absent: frozenset[str] = frozenset()
 
     def __init__(self, machine: Machine, tools: dict[str, str]) -> None:
         self.machine = machine

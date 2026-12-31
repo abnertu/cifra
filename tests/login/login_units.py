@@ -3,6 +3,7 @@
 import json
 import re
 
+import outside
 from vm import ALICE, BOB, DATA, PATH, RUNTIME, SOCKET, STORE, Vm, check
 
 SERVICE = "org.freedesktop.secrets"
@@ -20,10 +21,10 @@ def run(vm: Vm) -> None:
         by_hand,
         dbus,
         activation,
-        many_starts,
         moved_store,
         name_taken,
         sandbox,
+        many_starts,
         other_user,
         no_trace,
     ):
@@ -181,22 +182,39 @@ def sandbox(vm: Vm) -> None:
     vm.succeed(f"ls {STORE}/login.collection.prev {STORE}/login.collection.snapshot.*")
     check(vm.report()["history"] == "ok", vm.report())
 
-    # The probe needs each directory, so that only the sandbox can refuse it.
+    # Without the unit, the probe reaches each place. So only the unit can refuse one.
     places = (f"{DATA}/keyrings", f"{DATA}/dbus-1/services", "/home/alice/.config/systemd/user")
     vm.alice("mkdir", "-p", *places)
-    vm.alice("sh", "-c", f"echo synthetic > {DATA}/keyrings/synthetic")
+    vm.alice("sh", "-c", f"echo synthetic | tee {DATA}/keyrings/synthetic > /home/alice/synthetic")
+    outside.make(vm)
+    probe = f"{vm.tools['python']} {vm.tools['tests']}/probe.py"
+    vm.alice(
+        "sh", "-c", f"ulimit -c unlimited; umask 022; XDG_DATA_HOME={DATA} {probe} /tmp/probe.json"
+    )
+    result = json.loads(vm.succeed("cat /tmp/probe.json"))
+    check(all(result.values()), result)
+
     override = f"{RUNTIME}/systemd/user/cifra.service.d"
-    program = f"{vm.tools['python']} {vm.tools['tests']}/probe.py"
     vm.alice("mkdir", "-p", override)
     # `Type=oneshot` makes the start wait for the end of the probe.
-    text = f"[Service]\nType=oneshot\nRestart=no\nExecStart=\nExecStart={program}\n"
+    text = (
+        f"[Service]\nType=oneshot\nRestart=no\nExecStart=\nExecStart={probe} {STORE}/probe.json\n"
+    )
     vm.alice("sh", "-c", f"cat > {override}/probe.conf", text=text)
     control(vm, "daemon-reload")
     control(vm, "restart", "cifra.service")
     result = json.loads(vm.succeed(f"cat {STORE}/probe.json; rm {STORE}/probe.json"))
-    allowed = {name for name, works in result.items() if works}
+    allowed = {name for name, is_reached in result.items() if is_reached}
     check(allowed == {"store"}, allowed)
-    vm.alice("rm", "-r", override, f"{DATA}/keyrings", f"{DATA}/dbus-1")
+
+    # A sandbox that the kernel refuses must stop the start, and not go away.
+    limit = "/proc/sys/user/max_user_namespaces"
+    before = vm.succeed(f"cat {limit}; echo 0 > {limit}")
+    control_status = vm.as_alice("systemctl", "--user", "restart", "cifra.service")
+    vm.succeed(f"! {control_status} && test ! -e {STORE}/probe.json; echo {before} > {limit}")
+
+    outside.remove(vm)
+    vm.alice("rm", "-r", override, f"{DATA}/keyrings", f"{DATA}/dbus-1", "/home/alice/synthetic")
     control(vm, "daemon-reload")
     check_open(vm)
 

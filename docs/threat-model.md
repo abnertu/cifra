@@ -24,13 +24,13 @@ This document states what the finished daemon protects and what it does not. It 
 - A person who can write the directory can put an older file back.
 - An old password of the login opens the store until the next unlock of the screen with the new one. A mistyped password of `cifra repair-password` does the same.
 - A program of the same user can replace the control socket and take the next password of the login, at an unlock of the screen or at `passwd`. The helper checks the user of the other side, and not its program. That password can also give the rights of root, through `sudo`.
-- The sandbox does not hold a daemon that an attacker controls. The daemon needs the session bus, and the user manager on that bus starts programs outside of the sandbox. The sandbox stops a direct write to other files, and the network.
+- The sandbox does not hold a daemon that an attacker controls. The daemon needs the session bus, and the user manager on that bus starts programs outside of the sandbox. The sandbox stops a direct write to other files, the network, and each other socket of the session and the system except the journal. The daemon can read the other files in `$XDG_DATA_HOME`.
 - While the keyring is open, the daemon keeps the master key to add a password.
 - A program of the same user can add a password to an open keyring. A copy of that key file then opens each later collection file, also after the slot is gone from the store.
 - A password change keeps the master key. An old copy of the key file, with the old password, opens later collection files too. After a leak of both, change the secrets at their services.
-- The D-Bus library of the daemon copies each message into buffers of its own, and does not overwrite them after use. In a `plain` session, such a buffer holds a secret in clear text. These buffers can reach swap. They stay out of core dumps, as the whole memory of the daemon does.
+- The D-Bus library of the daemon copies each message into buffers of its own, and does not overwrite them after use. In a `plain` session, such a buffer holds a secret in clear text. These buffers can reach swap, but not in `cifra.service`, which has none. They stay out of core dumps, as the whole memory of the daemon does.
 - `pam_exec` and the programs of PAM hold the password of the login in memory that Cifra does not control.
-- The key derivation needs 64 to 1024 MiB, which exceed the usual memory lock limit. So its memory can reach swap while it runs, and its last block gives the key of a slot. Encrypt the swap.
+- The key derivation needs 64 to 1024 MiB, which exceed the usual memory lock limit. Outside of `cifra.service`, its memory can reach swap while it runs, and its last block gives the key of a slot. That holds for `cifra verify` too. Encrypt the swap.
 - A password change removes the old key slot from the store and not from the disk. The slot can stay in an older copy of the key file and in free blocks.
 - A crash or a failed write during a password change can leave the old key slot in `keys.copy`. The next unlock of the screen or `cifra verify --repair` removes it.
 - The daemon can put back a lost `keys.copy` beside a `keys` that another program replaced. The copy then opens with the password of the last unlock, also when the new `keys` does not.
