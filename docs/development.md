@@ -18,7 +18,7 @@
 - Give a root on a disk for a long run. `/tmp` can be in memory.
 - After a failure, the message names the seed, the round and the directory. The directory stays, and holds synthetic items only.
 - A seed repeats the choices of the clients, and not the exact moment of a kill.
-- A kill keeps the page cache, so this loop does not see a missing `fsync`. The tests in `crates/store/tests/faults.rs` see one.
+- A kill keeps the page cache, so this loop does not see a missing `fsync`. The tests in `crates/store/tests/faults.rs` and the check `syscall-order` see one.
 
 Keep these rules when you change the driver:
 
