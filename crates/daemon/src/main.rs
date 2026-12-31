@@ -89,7 +89,6 @@ impl From<std::io::Error> for Failure {
 
 impl Failure {
     /// Print one line, and choose the exit status.
-    #[expect(clippy::print_stderr, reason = "no reason holds a value of a client")]
     fn report(self) -> ExitCode {
         let (status, line) = match self {
             Self::Fault(reason) => (1, reason),
@@ -104,7 +103,7 @@ impl Failure {
             ),
             Self::Held(path) => (7, format!("another program holds {}", path.display())),
         };
-        eprintln!("cifrad: {line}");
+        complain(&line);
 
         ExitCode::from(status)
     }
@@ -113,13 +112,12 @@ impl Failure {
 fn main() -> ExitCode {
     let options = Options::parse();
     // The message of a panic can hold a value, so the log gets only the place.
-    #[expect(clippy::print_stderr, reason = "a place in the code holds no secret")]
     panic::set_hook(Box::new(|panic| {
         let place = panic.location().map(ToString::to_string);
-        eprintln!(
-            "cifrad: fault at {}",
+        complain(&format!(
+            "fault at {}",
             place.as_deref().unwrap_or("an unknown place")
-        );
+        ));
     }));
 
     if let Err(error) = process::hide_memory() {
@@ -154,10 +152,15 @@ fn main() -> ExitCode {
     }
 }
 
+/// Print a line that holds no value of a client.
+fn complain(line: &str) {
+    // `eprintln` would panic without a reader, and a panic in the hook ends the process.
+    let _ = writeln!(io::stderr(), "cifrad: {line}");
+}
+
 /// Say why the exit status is 0.
 fn log_signal() {
-    // `eprintln` would panic without a reader.
-    let _ = writeln!(io::stderr(), "cifrad: ended by a signal");
+    complain("ended by a signal");
 }
 
 /// Serve until a signal arrives or the bus ends.

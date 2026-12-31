@@ -5,6 +5,7 @@ Each class names the chapter that it follows.
 
 import os
 import secrets
+import subprocess
 import time
 import unittest
 
@@ -482,6 +483,17 @@ class NameTakenTest(DaemonTest):
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
         self.assertIn(owner.unique_name, result.stderr)
+
+    def test_the_status_without_a_reader_of_the_errors(self) -> None:
+        owner = self.connect().connection
+        owner.send_and_get_reply(message_bus.RequestName(SERVICE), timeout=5)
+        reader, errors = os.pipe()
+        os.close(reader)
+        self.addCleanup(os.close, errors)
+
+        result = subprocess.run(self.command, stderr=errors, check=False, timeout=10)
+
+        self.assertEqual(result.returncode, 3)
 
 
 class LoginBusTest(DaemonTest):
