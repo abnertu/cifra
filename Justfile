@@ -36,6 +36,7 @@ interop name *options:
     cargo build
     cargo build -p cifra-store --example synthetic
     TEST_DAEMON="{{ justfile_directory() }}/target/debug/cifrad --ephemeral" \
+        TEST_CIFRAD="{{ justfile_directory() }}/target/debug/cifrad" \
         TEST_CIFRA="{{ justfile_directory() }}/target/debug/cifra" \
         TEST_SYNTHETIC="{{ justfile_directory() }}/target/debug/examples/synthetic" \
         python3 -B tests/interop/test_{{ name }}.py {{ options }}

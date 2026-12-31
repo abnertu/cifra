@@ -83,12 +83,36 @@
           meta.mainProgram = "cifrad";
         };
         default = cifra;
+
+        # The example program that fills a store for the interop tests. It is no part of the package.
+        synthetic = cifra.overrideAttrs {
+          pname = "cifra-synthetic";
+          buildPhase = "cargo build --offline --release -p cifra-store --example synthetic";
+          doCheck = false;
+          installPhase = "install -D target/release/examples/synthetic $out/bin/synthetic";
+          meta.mainProgram = "synthetic";
+        };
+
+        # A check from the step on that adds the commands of `cifra`.
+        durable =
+          pkgs.runCommand "cifra-durable"
+            {
+              nativeBuildInputs = interopTools pkgs;
+              TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
+              TEST_CIFRAD = "${cifra}/bin/cifrad";
+              TEST_CIFRA = "${cifra}/bin/cifra";
+              TEST_SYNTHETIC = "${synthetic}/bin/synthetic";
+            }
+            ''
+              timeout 600 python -B ${./tests/interop}/test_durable.py --verbose
+              touch "$out"
+            '';
       });
 
       checks = forAllSystems (
         pkgs:
         let
-          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) cifra;
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) cifra synthetic;
           sourceCheck =
             name: hint: script:
             pkgs.runCommand "cifra-${name}"
@@ -197,19 +221,18 @@
           first-call = interop "first-call";
 
           # The second reader of the store format, against the example files and against the files
-          # that `cifra` writes. The example program is no part of the package.
-          store-format = cifra.overrideAttrs (old: {
-            pname = "cifra-store-format";
-            nativeBuildInputs = old.nativeBuildInputs ++ interopTools pkgs;
-            TEST_CIFRA = "${cifra}/bin/cifra";
-            buildPhase = ''
-              cargo build --offline --release -p cifra-store --example synthetic
-              TEST_SYNTHETIC=$PWD/target/release/examples/synthetic \
+          # that `cifra` writes.
+          store-format =
+            pkgs.runCommand "cifra-store-format"
+              {
+                nativeBuildInputs = interopTools pkgs;
+                TEST_CIFRA = "${cifra}/bin/cifra";
+                TEST_SYNTHETIC = "${synthetic}/bin/synthetic";
+              }
+              ''
                 python -B ${self}/tests/interop/test_store.py --verbose
-            '';
-            doCheck = false;
-            installPhase = ''touch "$out"'';
-          });
+                touch "$out"
+              '';
 
           # The committed references are those of the daemon.
           docs-reference =

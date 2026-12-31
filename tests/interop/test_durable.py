@@ -1,0 +1,642 @@
+"""The daemon keeps its keyring in the encrypted store.
+
+docs/durability.md and docs/control-socket.md hold the rules. Each test runs the
+real daemon and the real `cifra` with a store and a bus of its own.
+"""
+
+import os
+import resource
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import unittest
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from typing import Any
+
+import store_reader
+import store_vectors
+from durable import CIFRA, CIFRAD, PASSWORD, DurableTest, path_of
+from harness import (
+    DEFAULT,
+    IS_LOCKED,
+    LIMITS_EXCEEDED,
+    LOGIN,
+    PROPERTIES,
+    ROOT,
+    SECRET,
+    SESSION,
+    STORAGE,
+    Client,
+    RemoteError,
+    Session,
+)
+
+NONE = "/"
+SEARCH = {"application": "cifra"}
+SECRET_STORAGE = """
+import secretstorage
+connection = secretstorage.dbus_init()
+items = list(secretstorage.search_items(connection, {"application": "cifra"}))
+print(len(items), {(item.is_locked(), item.get_label()) for item in items})
+"""
+
+
+def run(*command: str) -> subprocess.CompletedProcess[str]:
+    """Run a client program."""
+    return subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+
+
+class WritersTest(DurableTest):
+    synthetic = False
+
+    def test_writers_at_the_same_time(self) -> None:
+        self.unlock()
+
+        def write(writer: int) -> None:
+            client = Client()
+            session = client.open_session()
+            for number in range(50):
+                name = f"{writer}-{number}"
+                client.create(session, name, {"name": name}, f"synthetic-{name}".encode())
+
+            client.close()
+
+        start = time.monotonic()
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(write, range(8)))
+
+        print(f"400 changes in {time.monotonic() - start:.2f} s")
+        self.kill()
+        self.start()
+        self.unlock()
+        session = self.client.open_session()
+        _, items = self.client.get(LOGIN, "Collection", "Items")
+        self.assertEqual(len(items), 400)
+        for item in items:
+            _, label = self.client.get(item, "Item", "Label")
+            self.assertEqual(self.client.read(session, item), f"synthetic-{label}".encode())
+
+
+class LockedTest(DurableTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.expected = self.read_login()
+        self.found = [path_of(item) for item in self.expected.items if "number" in item.attributes]
+        self.assertEqual(len(self.found), 10)
+
+    def assert_locked_view(self) -> None:
+        """Each row of the table in docs/durability.md and the ADR 0013."""
+        client = self.client
+        session = client.open_session()
+        _, collections = client.get(ROOT, "Service", "Collections")
+        self.assertEqual(collections, [LOGIN, SESSION])
+        self.assertEqual(client.service("ReadAlias", "s", "default"), (LOGIN,))
+        self.assertEqual(
+            client.call(LOGIN, PROPERTIES, "GetAll", "s", f"{SECRET}.Collection")[0],
+            {
+                "Items": ("ao", [path_of(item) for item in self.expected.items]),
+                "Label": ("s", "Login"),
+                "Locked": ("b", True),
+                "Created": ("t", self.expected.created),
+                "Modified": ("t", self.expected.modified),
+            },
+        )
+        self.assertEqual(client.service("SearchItems", "a{ss}", SEARCH), ([], self.found))
+        self.assertEqual(
+            client.collection(DEFAULT, "SearchItems", "a{ss}", {**SEARCH, "number": "3"}),
+            ([self.found[2]],),
+        )
+        self.assertEqual(client.service("SearchItems", "a{ss}", {"number": "none"}), ([], []))
+        for item in self.expected.items:
+            self.assertEqual(
+                client.call(path_of(item), PROPERTIES, "GetAll", "s", f"{SECRET}.Item")[0],
+                {
+                    "Label": ("s", ""),
+                    "Attributes": ("a{ss}", {}),
+                    "Locked": ("b", True),
+                    "Created": ("t", item.created),
+                    "Modified": ("t", item.modified),
+                },
+            )
+
+        self.assert_no_change(session)
+        self.assert_the_clients_see_locked_items()
+
+    def assert_no_change(self, session: Session) -> None:
+        client, item = self.client, self.found[0]
+        for change in (
+            lambda: client.read(session, item),
+            lambda: client.item(item, "SetSecret", "(oayays)", session.seal(b"other")),
+            lambda: client.create(session, "new", {}, b"synthetic"),
+            lambda: client.item(item, "Delete"),
+            lambda: client.set(item, "Item", "Label", ("s", "new")),
+            lambda: client.set(item, "Item", "Attributes", ("a{ss}", {})),
+            lambda: client.set(LOGIN, "Collection", "Label", ("s", "new")),
+        ):
+            with self.refused(IS_LOCKED):
+                change()
+
+        self.assertEqual(client.service("GetSecrets", "aoo", self.found, session.path), ({},))
+
+        opened, prompt = client.service("Unlock", "ao", [LOGIN])
+        self.assertEqual(opened, [])
+        with client.signals("Prompt", "Completed") as completed:
+            client.call(prompt, f"{SECRET}.Prompt", "Prompt", "s", "")
+            _, (dismissed, _result) = client.next_signal(completed)
+
+        self.assertTrue(dismissed)
+        kept = client.create(session, "session", {}, b"in memory", collection=SESSION)
+        self.assertEqual(client.read(session, kept), b"in memory")
+
+    def assert_the_clients_see_locked_items(self) -> None:
+        for command in (
+            ("secret-tool", "search", "--all", "application", "cifra"),
+            ("python", "-c", SECRET_STORAGE),
+        ):
+            result = run(*command)
+            self.assertEqual((result.returncode, result.stderr), (0, ""), command)
+
+        self.assertEqual(result.stdout, "10 {(True, '')}\n")
+
+    def assert_open_view(self) -> None:
+        client = self.client
+        session = client.open_session()
+        self.assertEqual(client.get(LOGIN, "Collection", "Locked"), ("b", False))
+        self.assertEqual(client.service("SearchItems", "a{ss}", SEARCH), (self.found, []))
+        for item in self.expected.items:
+            path = path_of(item)
+            self.assertEqual(client.get(path, "Item", "Locked"), ("b", False))
+            self.assertEqual(client.get(path, "Item", "Label")[1], item.label)
+            self.assertEqual(client.get(path, "Item", "Attributes")[1], item.attributes)
+            secret = client.item(path, "GetSecret", "o", session.path)[0]
+            self.assertTrue(session.open(secret) == item.value)
+            self.assertEqual(secret[3], item.content_type)
+
+    def test_a_lock_takes_the_keys_and_the_texts(self) -> None:
+        self.assert_locked_view()
+        before = self.locked_memory()
+        for lock in (
+            lambda: self.client.service("Lock", "ao", [LOGIN]),
+            lambda: self.cifra("lock"),
+        ):
+            with self.client.signals("Service", "CollectionChanged") as changed:
+                self.unlock()
+                self.assertEqual(self.client.next_signal(changed)[1], (LOGIN,))
+                self.assertEqual(self.report()["memory lock"], "ok")
+                self.assertGreater(self.locked_memory(), before)
+                self.assert_open_view()
+
+                lock()
+                self.assertEqual(self.client.next_signal(changed)[1], (LOGIN,))
+
+            self.assertEqual(self.locked_memory(), before)
+            self.assert_locked_view()
+
+
+class StartTest(DurableTest):
+    def begin(self, name: str) -> None:
+        """Start a daemon on a new copy of the first store."""
+        self.kill()
+        shutil.rmtree(self.store)
+        shutil.copytree(self.whole, self.store)
+        self.change(name)
+        self.before = self.snapshot()
+        self.start()
+
+    def prepare(self) -> None:
+        self.whole = self.home / "whole"
+        shutil.copytree(self.store, self.whole)
+
+    def change(self, name: str) -> None:
+        login = self.store / "login.collection"
+        if name == "checksum":
+            login.write_bytes(store_vectors.flip(login.read_bytes(), 200))
+        elif name == "mac":
+            # The time of the creation. An attacker computes the checksum again.
+            data = store_vectors.flip(login.read_bytes(), 42)[:-32]
+            login.write_bytes(data + store_reader.checksum(data))
+        elif name == "no collection":
+            login.unlink()
+        elif name == "no keys":
+            (self.store / "keys").unlink()
+            (self.store / "keys.copy").unlink()
+
+    def assert_stopped(self) -> None:
+        client, item = self.client, f"{LOGIN}/1"
+        session = client.open_session()
+        self.assertEqual(client.get(ROOT, "Service", "Collections"), ("ao", [SESSION]))
+        for call in (
+            lambda: client.service("SearchItems", "a{ss}", SEARCH),
+            lambda: client.service("GetSecrets", "aoo", [item], session.path),
+            lambda: client.service("ReadAlias", "s", "default"),
+            lambda: client.create(session, "new", {}, b"synthetic", collection=DEFAULT),
+            lambda: client.service("CreateCollection", "a{sv}s", {}, "default"),
+            lambda: client.call(LOGIN, PROPERTIES, "GetAll", "s", f"{SECRET}.Collection"),
+            lambda: client.call(item, PROPERTIES, "GetAll", "s", f"{SECRET}.Item"),
+            lambda: client.read(session, item),
+        ):
+            with self.assertRaises(RemoteError) as caught:
+                call()
+
+            self.assertEqual(caught.exception.name, STORAGE)
+            self.assertIn("stopped: run cifra status", str(caught.exception))
+
+        for member in ("Lock", "Unlock"):
+            self.assertEqual(client.service(member, "ao", [LOGIN, item]), ([], NONE))
+
+        result = run("secret-tool", "lookup", "application", "cifra")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("stopped", result.stderr)
+        kept = client.create(session, "session", {}, b"in memory", collection=SESSION)
+        self.assertEqual(client.read(session, kept), b"in memory")
+
+    def test_a_fault_never_looks_like_an_empty_keyring(self) -> None:
+        for name, line, state in (
+            ("checksum", "login.collection", "stopped (checksum)"),
+            ("mac", "login.collection", "stopped (mac)"),
+            ("no collection", "login.collection", "stopped (missing)"),
+            ("no keys", "keys", "missing"),
+        ):
+            with self.subTest(name):
+                self.begin(name)
+                if name == "mac":
+                    with self.client.signals("Service", "CollectionDeleted") as deleted:
+                        self.assertIn("login.collection: refused (mac)", self.unlock(status=6))
+                        self.assertEqual(self.client.next_signal(deleted)[1], (LOGIN,))
+
+                self.assert_stopped()
+                self.assertEqual(self.report(status=6)[line], state)
+                self.assertEqual(self.snapshot(), self.before)
+
+                # An unlock looks at the files again, and trusts no state from the start.
+                for file in self.whole.iterdir():
+                    shutil.copy2(file, self.store)
+
+                self.unlock()
+                self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", False))
+
+    def test_an_empty_directory_is_no_fault(self) -> None:
+        self.kill()
+        for exists in (True, False):
+            with self.subTest(exists):
+                shutil.rmtree(self.store)
+                if exists:
+                    self.store.mkdir(mode=0o700)
+
+                self.start()
+                self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", True))
+                self.assertEqual(self.client.get(LOGIN, "Collection", "Items"), ("ao", []))
+                self.assertEqual(self.client.service("SearchItems", "a{ss}", SEARCH), ([], []))
+                self.assertIn("no store", self.unlock(status=6))
+                self.assertEqual(self.report()["store"], "none")
+                self.assertEqual(self.snapshot(), {})
+                self.assertEqual(self.store.stat().st_mode & 0o777, 0o700)
+                self.kill()
+
+
+class LimitsTest(DurableTest):
+    synthetic = False
+
+    def test_an_item_above_a_limit_is_refused(self) -> None:
+        self.unlock()
+        for collection in (LOGIN, SESSION):
+            with self.subTest(collection):
+                self.assert_limits(collection)
+
+        with self.refused(LIMITS_EXCEEDED):
+            self.client.set(LOGIN, "Collection", "Label", ("s", "l" * 1025))
+
+    def assert_limits(self, collection: str) -> None:
+        client = self.client
+        session = client.open_session()
+        largest = bytes(1 << 20)
+        attributes = {f"name {number}": "value" for number in range(64)}
+
+        item = client.create(session, "l" * 1024, attributes, largest, collection=collection)
+
+        def content() -> tuple[Any, ...]:
+            return (
+                client.get(collection, "Collection", "Items"),
+                client.get(item, "Item", "Label"),
+                client.get(item, "Item", "Attributes"),
+                client.read(session, item) == largest,
+            )
+
+        before = content()
+        self.assertEqual(before[1:], (("s", "l" * 1024), ("a{ss}", attributes), True))
+
+        for label, pairs, value, content_type in (
+            ("l" * 1025, {}, b"", ""),
+            ("", attributes | {"one": "more"}, b"", ""),
+            ("", {"n" * 257: ""}, b"", ""),
+            ("", {"": "v" * 4097}, b"", ""),
+            ("", {}, largest + b"1", ""),
+            ("", {}, b"", "t" * 256),
+        ):
+            secret = session.seal(value, content_type)
+            properties = {
+                f"{SECRET}.Item.Label": ("s", label),
+                f"{SECRET}.Item.Attributes": ("a{ss}", pairs),
+            }
+            with self.refused(LIMITS_EXCEEDED):
+                client.collection(
+                    collection, "CreateItem", "a{sv}(oayays)b", properties, secret, False
+                )
+
+            with self.refused(LIMITS_EXCEEDED):
+                if label:
+                    client.set(item, "Item", "Label", ("s", label))
+                elif pairs:
+                    client.set(item, "Item", "Attributes", ("a{ss}", pairs))
+                else:
+                    client.item(item, "SetSecret", "(oayays)", secret)
+
+            self.assertEqual(content(), before)
+
+
+class WriteFailureTest(DurableTest):
+    synthetic = False
+
+    def test_a_failed_write_changes_nothing(self) -> None:
+        limit = 256 * 1024
+        resource.prlimit(self.daemon.pid, resource.RLIMIT_FSIZE, (limit, limit))
+        self.unlock()
+        session = self.client.open_session()
+        secrets = [bytes([number]) * 64 * 1024 for number in range(8)]
+        items: list[str] = []
+        with self.assertRaises(RemoteError) as caught:
+            for number, secret in enumerate(secrets):
+                items.append(self.client.create(session, str(number), {}, secret))
+
+        self.assertEqual(caught.exception.name, STORAGE)
+        self.assertEqual(len(items), 3)
+        self.assertEqual(self.client.get(LOGIN, "Collection", "Items"), ("ao", items))
+        for item, secret in zip(items, secrets, strict=False):
+            self.assertTrue(self.client.read(session, item) == secret)
+
+        self.assert_alive()
+        self.assertRegex(self.report(status=6)["last write"], r"^failed \(.+\)$")
+        self.cifra("verify", text=PASSWORD + b"\n")
+
+        self.client.item(items[0], "Delete")
+        self.client.create(session, "small", {}, b"synthetic")
+        self.assertEqual(self.report()["last write"], "ok")
+
+
+class ReadOnlyTest(DurableTest):
+    def prepare(self) -> None:
+        self.expected = self.read_login()
+        self.store.chmod(0o500)
+        self.addCleanup(self.store.chmod, 0o700)
+
+    def test_a_read_needs_no_right_to_write(self) -> None:
+        self.unlock()
+        session = self.client.open_session()
+        for item in self.expected.items:
+            self.assertTrue(self.client.read(session, path_of(item)) == item.value)
+
+        with self.refused(STORAGE):
+            self.client.create(session, "new", {}, b"synthetic")
+
+        self.store.chmod(0o700)
+        item = self.client.create(session, "new", {}, b"synthetic")
+        self.assertEqual(self.client.read(session, item), b"synthetic")
+
+
+class TwoDaemonsTest(DurableTest):
+    def test_one_store_and_one_socket_have_one_daemon(self) -> None:
+        before = self.snapshot()
+        second = self.home / "second"
+        (second / "run").mkdir(mode=0o700, parents=True)
+        address = self.launch_bus(second / "bus")
+        runtime = os.environ["XDG_RUNTIME_DIR"]
+        for changed, named in (
+            ({"XDG_RUNTIME_DIR": str(second / "run")}, str(self.store)),
+            ({"XDG_DATA_HOME": str(second / "data")}, f"{runtime}/cifra/control"),
+        ):
+            with self.subTest(named):
+                result = subprocess.run(
+                    [CIFRAD],
+                    env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": address, **changed},
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 7, result.stderr)
+                self.assertEqual(result.stderr.count("\n"), 1)
+                self.assertIn(named, result.stderr)
+
+        for options, text in (
+            (("change-password", *self.cost), b"synthetic\nchanged\n"),
+            (("verify", "--repair"), b"synthetic\n"),
+        ):
+            self.assertIn("in use", self.cifra(*options, text=text, status=1))
+
+        self.assertEqual(self.snapshot(), before)
+        self.assertRegex(self.report()["daemon"], rf"process {self.daemon.pid}\)$")
+
+
+class ControlTest(DurableTest):
+    def dial(self) -> socket.socket:
+        """A connection of its own to the control socket."""
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(connection.close)
+        connection.settimeout(10)
+        connection.connect(str(self.runtime_directory / "control"))
+
+        return connection
+
+    def test_an_unlock_checks_the_password(self) -> None:
+        before = self.snapshot()
+        self.unlock(b"another", status=5)
+        self.assertEqual(self.report()["last unlock"], "wrong password")
+        self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", True))
+        self.assertEqual(self.snapshot(), before)
+        self.unlock()
+        self.assertEqual(self.report()["last unlock"], "ok")
+
+    def test_an_unlock_of_an_open_keyring_keeps_its_items(self) -> None:
+        self.unlock()
+        expected = self.read_login()
+        (self.store / "login.collection").unlink()
+        self.unlock(b"another", status=5)
+        self.unlock()
+        self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", False))
+        session = self.client.open_session()
+        for item in expected.items:
+            self.assertTrue(self.client.read(session, path_of(item)) == item.value)
+
+        self.client.create(session, "new", {}, b"synthetic")
+        self.assertEqual(self.read_login().items[:-1], expected.items)
+        self.assertEqual(self.report(status=6)["healed"], "yes")
+
+    def test_half_a_request_stops_no_other_one(self) -> None:
+        start = time.monotonic()
+        for half in (b"CFCT\x01", b"CFCT\x01\x02\x09\0\0\0synth"):
+            slow = self.dial()
+            slow.sendall(half)
+            self.assertEqual(self.report()["daemon"].split()[0], "running")
+            self.assertEqual(slow.recv(1), b"")
+
+        self.assertAlmostEqual(time.monotonic() - start, 10, delta=2)
+
+    def test_a_bad_request_gets_an_answer(self) -> None:
+        for request in (
+            b"XFCT\x01\x01\0\0\0\0",
+            b"CFCT\x02\x01\0\0\0\0",
+            b"CFCT\x01\x09\0\0\0\0",
+            b"CFCT\x01\x01\x01\0\0\0",
+            b"CFCT\x01\x02\0\0\0\0",
+            b"CFCT\x01\x02\x01\x04\0\0",
+        ):
+            with self.subTest(request):
+                connection = self.dial()
+                connection.sendall(request)
+                self.assertEqual(connection.recv(10), b"CFCT\x01\x07\0\0\0\0")
+
+        self.assert_alive()
+
+    def test_the_socket_belongs_to_the_user(self) -> None:
+        self.assertEqual(self.runtime_directory.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.runtime_directory / "control").stat().st_mode & 0o777, 0o600)
+
+
+class SlowHashTest(DurableTest):
+    cost = ("--kdf-memory", "512", "--kdf-passes", "10")
+    synthetic = False
+
+    @contextmanager
+    def running_unlock(self, password: bytes, status: int, output: str) -> Iterator[None]:
+        """Run the block while an unlock computes its hash."""
+        process = subprocess.Popen(
+            [CIFRA, "unlock"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        self.addCleanup(process.kill)
+        assert process.stdin
+        process.stdin.write(password + b"\n")
+        process.stdin.flush()
+        while self.report()["unlock"] != "running":
+            self.assertIsNone(process.poll(), "the unlock ended before its status")
+
+        yield
+
+        found, _ = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, status, found)
+        self.assertIn(output, found.decode())
+
+    def test_the_daemon_answers_during_a_hash(self) -> None:
+        limit = threading.Timer(120, self.daemon.kill)
+        limit.start()
+        self.addCleanup(limit.cancel)
+        with self.running_unlock(b"another", 5, "wrong"):
+            self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", True))
+            self.assertIn("busy", self.unlock(status=1))
+            self.assertEqual(self.report()["unlock"], "running")
+
+        with self.running_unlock(PASSWORD, 1, "superseded"):
+            self.cifra("lock")
+            self.assertEqual(self.report()["unlock"], "running")
+
+        self.assertEqual(self.client.get(LOGIN, "Collection", "Locked"), ("b", True))
+        self.unlock()
+
+
+class StatusTest(DurableTest):
+    def prepare(self) -> None:
+        self.old = (self.store / "keys.copy").read_bytes()
+
+    def assert_report(self, expected: dict[str, str], status: int = 0) -> None:
+        report = self.report(status=status)
+        self.assertEqual(
+            list(report),
+            [
+                "daemon",
+                "store",
+                "unlock",
+                "memory lock",
+                "keys",
+                "keys.copy",
+                "login.collection",
+                "last write",
+                "healed",
+                "last unlock",
+                "attention",
+            ],
+        )
+        self.assertEqual({name: report[name] for name in expected}, expected)
+        text = str(report)
+        for value in ("item 1", "größe", "number", "secret-", "text/plain"):
+            self.assertNotIn(value, text)
+
+    def test_the_report_names_each_state(self) -> None:
+        locked = {
+            "store": str(self.store),
+            "unlock": "idle",
+            "memory lock": "ok",
+            "keys": "whole (generation 1, 1 slot)",
+            "keys.copy": "same",
+            "login.collection": "locked (generation 2, 13 items)",
+            "last write": "none",
+            "healed": "no",
+            "last unlock": "none",
+            "attention": "0",
+        }
+        self.assert_report(locked)
+        self.unlock()
+        self.client.item(f"{LOGIN}/1", "Delete")
+        opened = locked | {
+            "login.collection": "open (generation 3, 12 items)",
+            "last write": "ok",
+            "last unlock": "ok",
+        }
+        self.assert_report(opened)
+
+        # The directory is not that of the daemon any more.
+        self.store.rename(self.home / "moved")
+        self.store.mkdir(mode=0o700)
+        with self.refused(STORAGE):
+            self.client.item(f"{LOGIN}/2", "Delete")
+
+        self.assert_report(opened | {"last write": "failed (changed)", "attention": "1"}, 6)
+
+    def test_an_old_copy_of_the_key_file_stays(self) -> None:
+        self.kill()
+        self.cifra("change-password", *self.cost, text=b"synthetic\nchanged\n")
+        (self.store / "keys.copy").write_bytes(self.old)
+        before = self.snapshot()
+        self.start()
+        self.unlock(status=5)
+        self.unlock(b"changed")
+        self.assert_report({"keys.copy": "differs", "attention": "1"}, 6)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_another_collection_is_not_served(self) -> None:
+        self.kill()
+        path = self.store / "other.collection"
+        shutil.copyfile(self.store / "login.collection", path)
+        self.start()
+        self.assertEqual(self.report()["other.collection"], "not served")
+        self.assertEqual(self.client.get(ROOT, "Service", "Collections")[1], [LOGIN, SESSION])
+
+    def test_a_report_without_a_daemon(self) -> None:
+        self.kill()
+        output = self.cifra("status", status=1)
+        self.assertEqual(
+            output,
+            "daemon: not running\n"
+            "keys: whole (generation 1, 1 slot)\n"
+            "keys.copy: same\n"
+            "login.collection: whole (generation 2, 13 items)\n",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

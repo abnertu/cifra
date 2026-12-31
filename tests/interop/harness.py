@@ -38,6 +38,8 @@ IS_LOCKED = f"{SECRET}.Error.IsLocked"
 NO_SESSION = f"{SECRET}.Error.NoSession"
 NO_SUCH_OBJECT = f"{SECRET}.Error.NoSuchObject"
 NOT_SUPPORTED = "org.freedesktop.DBus.Error.NotSupported"
+LIMITS_EXCEEDED = "org.freedesktop.DBus.Error.LimitsExceeded"
+STORAGE = "org.freedesktop.DBus.Error.IOError"
 DH = "dh-ietf1024-sha256-aes128-cbc-pkcs7"
 
 # The Second Oakley Group of RFC 2409, section 6.2.
@@ -217,6 +219,8 @@ class DaemonTest(unittest.TestCase):
     runtime = "runtime"
     # The socket of the bus below the runtime directory.
     socket = "private-bus"
+    # The daemon under test.
+    command = DAEMON
 
     def setUp(self) -> None:
         self.start_bus()
@@ -231,10 +235,19 @@ class DaemonTest(unittest.TestCase):
         self.home = Path(temporary.name)
         runtime = self.home / self.runtime
         runtime.mkdir(mode=0o700, parents=True)
-        config = self.home / "bus.conf"
+        os.environ |= {
+            "HOME": str(self.home),
+            "XDG_RUNTIME_DIR": str(runtime),
+            "XDG_DATA_HOME": str(self.home / "data"),
+            "DBUS_SESSION_BUS_ADDRESS": self.launch_bus(runtime / self.socket),
+        }
+
+    def launch_bus(self, socket: Path) -> str:
+        """Start a bus on `socket`, and return its address."""
+        config = socket.with_suffix(".conf")
         self.assertIn(ANY_SOCKET, BUS)
-        config.write_text(BUS.replace(ANY_SOCKET, f"unix:path={runtime / self.socket}"))
-        bus_log = self.home / "bus.log"
+        config.write_text(BUS.replace(ANY_SOCKET, f"unix:path={socket}"))
+        bus_log = socket.with_suffix(".log")
         with bus_log.open("w") as log:
             bus = subprocess.Popen(
                 ["dbus-daemon", f"--config-file={config}", "--nofork", "--print-address"],
@@ -249,19 +262,15 @@ class DaemonTest(unittest.TestCase):
         self.addCleanup(bus.stdout.close)
         address = bus.stdout.readline().strip()
         self.assertIn(str(self.home), address, f"no private bus: {bus_log.read_text()}")
-        os.environ |= {
-            "HOME": str(self.home),
-            "XDG_RUNTIME_DIR": str(runtime),
-            "XDG_DATA_HOME": str(self.home / "data"),
-            "DBUS_SESSION_BUS_ADDRESS": address,
-        }
+
+        return address
 
     def start_daemon(self) -> subprocess.Popen[bytes]:
         """Start the daemon under test. Its output goes to a file in the home."""
         self.log = self.home / "daemon.log"
         with self.log.open("wb") as log:
             daemon = subprocess.Popen(
-                DAEMON, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT
+                self.command, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT
             )
 
         self.addCleanup(daemon.wait)
@@ -277,7 +286,7 @@ class DaemonTest(unittest.TestCase):
     def run_daemon(self) -> subprocess.CompletedProcess[str]:
         """Run a daemon that must end by itself."""
         return subprocess.run(
-            DAEMON,
+            self.command,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
