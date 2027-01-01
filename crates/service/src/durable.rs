@@ -12,11 +12,11 @@ use cifra_store::{
 use rustix::io::Errno;
 
 use crate::keyring::{
-    Act, Applied, Attributes, CollectionInfo, DEFAULT, Edit, ItemId, ItemInfo, KeyState, Keyring,
-    LOGIN, LOGIN_LABEL, NewItem, OpenFault, Proof, Refusal, StorageFault, StoreReport, Stored,
-    pairs,
+    Act, Applied, Attributes, CollectionInfo, DEFAULT, Edit, Found, ItemId, ItemInfo, KeyState,
+    Keyring, LOGIN, LOGIN_LABEL, NewItem, OpenFault, Proof, Refusal, StorageFault, StoreReport,
+    Stored, pairs,
 };
-use crate::memory::{MemoryKeyring, now};
+use crate::memory::{Clock, MemoryKeyring, now};
 
 /// The end of the name of each collection file.
 const SUFFIX: &str = ".collection";
@@ -40,6 +40,7 @@ pub struct DurableKeyring {
     keys: Option<StorageFault>,
     /// Why a lock dropped a state that the disk does not have. It stays until the daemon ends.
     unsaved: Option<StorageFault>,
+    clock: Clock,
 }
 
 /// The state of the collection `login`.
@@ -204,15 +205,22 @@ impl DurableKeyring {
     /// when a file has a fault. This writes nothing.
     #[must_use]
     pub fn new(store: Held) -> Self {
+        Self::with_clock(store, now)
+    }
+
+    /// The same with another clock, so that two keyrings of a test can have the same times.
+    #[must_use]
+    pub fn with_clock(store: Held, clock: Clock) -> Self {
         Self {
             login: Login::read(&store),
             store,
-            session: MemoryKeyring::session(),
+            session: MemoryKeyring::session(clock),
             last_write: None,
             history: None,
             healed: false,
             keys: None,
             unsaved: None,
+            clock,
         }
     }
 
@@ -221,7 +229,7 @@ impl DurableKeyring {
     fn change(&mut self, change: Change<'_>) -> Result<Applied<u64>, Refusal> {
         let mut result = self
             .store
-            .apply(self.login.opened()?, change, now())
+            .apply(self.login.opened()?, change, (self.clock)())
             .map_err(Refusal::from);
         match &mut result {
             Ok(applied) => {
@@ -396,7 +404,7 @@ impl Keyring for DurableKeyring {
         })
     }
 
-    fn search(&self, collection: &str, attributes: &Attributes) -> Result<Vec<ItemId>, Refusal> {
+    fn search(&self, collection: &str, attributes: &Attributes) -> Result<Vec<Found>, Refusal> {
         if collection != LOGIN {
             return self.session.search(collection, attributes);
         }
@@ -408,7 +416,13 @@ impl Keyring for DurableKeyring {
             Login::Stopped(_) => return Err(STOPPED),
         };
 
-        Ok(found.into_iter().map(id).collect())
+        Ok(found
+            .into_iter()
+            .map(|item| Found {
+                id: id(item.id),
+                modified: item.modified,
+            })
+            .collect())
     }
 
     fn item(&self, id: &ItemId) -> Result<ItemInfo, Refusal> {

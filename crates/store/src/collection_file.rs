@@ -1,5 +1,6 @@
 //! The collection file: the open fields of a collection, and its items with two sealed parts.
 
+use std::cmp::Reverse;
 use std::mem;
 use std::sync::Arc;
 
@@ -133,14 +134,14 @@ impl Header {
         data
     }
 
-    /// The IDs of the items that have each of these pairs.
+    /// The items that have each of these pairs, the newest first.
     ///
     /// The search opens nothing, so it is the same for an open and a locked collection.
     fn search<'item, 'pair>(
         &self,
-        items: impl Iterator<Item = (u64, &'item [[u8; 32]])>,
+        items: impl Iterator<Item = (ItemInfo, &'item [[u8; 32]])>,
         pairs: impl IntoIterator<Item = (&'pair str, &'pair str)>,
-    ) -> Vec<u64> {
+    ) -> Vec<ItemInfo> {
         let asked = pairs
             .into_iter()
             .map(|(name, value)| {
@@ -154,10 +155,13 @@ impl Header {
             return Vec::new();
         };
 
-        items
+        let mut found: Vec<_> = items
             .filter(|(_, hashes)| asked.iter().all(|hash| hashes.binary_search(hash).is_ok()))
-            .map(|(id, _)| id)
-            .collect()
+            .map(|(info, _)| info)
+            .collect();
+        found.sort_unstable_by_key(|info| Reverse(info.age()));
+
+        found
     }
 
     /// The hashes of the attributes as they stand in the file.
@@ -371,13 +375,13 @@ impl LockedView {
         self.items.get(place.ok()?).map(|(info, _)| *info)
     }
 
-    /// The IDs of the items that have each of these pairs, ascending.
+    /// The items that have each of these pairs, the newest first.
     #[must_use]
-    pub fn search<'a>(&self, pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<u64> {
+    pub fn search<'a>(&self, pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<ItemInfo> {
         let items = self
             .items
             .iter()
-            .map(|(info, hashes)| (info.id, hashes.as_slice()));
+            .map(|(info, hashes)| (*info, hashes.as_slice()));
 
         self.header.search(items, pairs)
     }
@@ -548,6 +552,13 @@ pub struct ItemInfo {
     pub created: u64,
     /// The seconds since 1970 at the last change.
     pub modified: u64,
+}
+
+impl ItemInfo {
+    /// The order of the items, the newest last. The ID decides between two changes in one second.
+    fn age(&self) -> (u64, u64) {
+        (self.modified, self.id)
+    }
 }
 
 /// One change of a collection.
@@ -841,19 +852,19 @@ impl Collection {
         self.find(id).ok().map(StoredItem::info)
     }
 
-    /// The IDs of the items that have each of these pairs, ascending. This opens nothing.
+    /// The items that have each of these pairs, the newest first. This opens nothing.
     #[must_use]
-    pub fn search<'a>(&self, pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<u64> {
+    pub fn search<'a>(&self, pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<ItemInfo> {
         let items = self
             .state
             .items
             .iter()
-            .map(|item| (item.id, item.hashes.as_slice()));
+            .map(|item| (item.info(), item.hashes.as_slice()));
 
         self.state.header.search(items, pairs)
     }
 
-    /// The first item that has exactly the attributes of `meta`. This opens nothing.
+    /// The newest item that has exactly the attributes of `meta`. This opens nothing.
     ///
     /// # Errors
     ///
@@ -865,7 +876,9 @@ impl Collection {
             .state
             .items
             .iter()
-            .find(|item| item.hashes == hashes)
+            .filter(|item| item.hashes == hashes)
+            .map(|item| item.info())
+            .max_by_key(ItemInfo::age)
             .map(|item| item.id))
     }
 

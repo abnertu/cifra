@@ -1,5 +1,6 @@
 //! A keyring that lives in memory only.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -7,8 +8,8 @@ use cifra_crypto::SecretBytes;
 use cifra_store::{Meta, Secret, limits};
 
 use crate::keyring::{
-    Applied, Attributes, CollectionInfo, DEFAULT, Edit, ItemId, ItemInfo, Keyring, LOGIN, NewItem,
-    Refusal, Stored, pairs,
+    Applied, Attributes, CollectionInfo, DEFAULT, Edit, Found, ItemId, ItemInfo, Keyring, LOGIN,
+    NewItem, Refusal, Stored, pairs,
 };
 
 /// The collection for the items of one login session. It has the alias `session`, which
@@ -24,6 +25,7 @@ pub struct MemoryKeyring {
     session: Collection,
     /// The number of items that the keyring ever had.
     stored: u64,
+    clock: Clock,
 }
 
 struct Collection {
@@ -42,9 +44,7 @@ struct Item {
 }
 
 impl Collection {
-    fn new(label: &str) -> Self {
-        let now = now();
-
+    fn new(label: &str, now: u64) -> Self {
         Self {
             label: label.to_owned(),
             locked: false,
@@ -86,18 +86,25 @@ impl MemoryKeyring {
     /// An open keyring with the empty collections `login` and `session`.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_clock(now)
+    }
+
+    /// The same with another clock, so that two keyrings of a test can have the same times.
+    #[must_use]
+    pub fn with_clock(clock: Clock) -> Self {
         Self {
-            login: Some(Collection::new("Login")),
-            ..Self::session()
+            login: Some(Collection::new("Login", clock())),
+            ..Self::session(clock)
         }
     }
 
     /// A keyring with the empty collection `session` alone.
-    pub(crate) fn session() -> Self {
+    pub(crate) fn session(clock: Clock) -> Self {
         Self {
             login: None,
-            session: Collection::new("Session"),
+            session: Collection::new("Session", clock()),
             stored: 0,
+            clock,
         }
     }
 
@@ -165,16 +172,22 @@ impl Keyring for MemoryKeyring {
         })
     }
 
-    fn search(&self, collection: &str, attributes: &Attributes) -> Result<Vec<ItemId>, Refusal> {
-        let found = self
+    fn search(&self, collection: &str, attributes: &Attributes) -> Result<Vec<Found>, Refusal> {
+        let mut found: Vec<_> = self
             .find(collection)?
             .items
             .iter()
             .filter(|(_, item)| {
                 pairs(attributes).all(|pair| item.meta.attributes().any(|there| there == pair))
             })
-            .map(|(name, _)| id(collection, name))
+            .map(|(name, item)| Found {
+                id: id(collection, name),
+                modified: item.modified,
+            })
             .collect();
+        // The names ascend with the time of the creation.
+        found.reverse();
+        found.sort_by_key(|item| Reverse(item.modified));
 
         Ok(found)
     }
@@ -215,11 +228,12 @@ impl Keyring for MemoryKeyring {
     }
 
     fn rename(&mut self, collection: &str, label: String) -> Result<Applied<()>, Refusal> {
+        let now = (self.clock)();
         let collection = self.find_open(collection)?;
         // The rules for the label of an item are those for the label of a collection.
         Meta::new(&label, [])?;
         collection.label = label;
-        collection.modified = now();
+        collection.modified = now;
 
         Ok(Applied::in_memory(()))
     }
@@ -230,14 +244,15 @@ impl Keyring for MemoryKeyring {
         item: NewItem,
         replace: bool,
     ) -> Result<Applied<Stored>, Refusal> {
-        let now = now();
+        let now = (self.clock)();
         // The fixed width keeps the names in the order of the creation.
         let next = format!("{:016x}", self.stored);
         let place = self.find_open(collection)?;
         let same = place
             .items
             .iter()
-            .find(|(_, old)| replace && old.meta.attributes().eq(item.meta.attributes()))
+            .filter(|(_, old)| replace && old.meta.attributes().eq(item.meta.attributes()))
+            .max_by_key(|(_, old)| old.modified)
             .map(|(name, old)| (name.clone(), old.created));
         let size = item_size(&item.meta, &item.secret);
         place.check_size(size, same.as_ref().map(|(name, _)| name.as_str()))?;
@@ -265,6 +280,7 @@ impl Keyring for MemoryKeyring {
     fn edit(&mut self, id: &ItemId, edit: Edit) -> Result<Applied<()>, Refusal> {
         // A missing item comes first, because a lock hides nothing about it.
         self.find_item(id)?;
+        let now = (self.clock)();
         let collection = self.find_open(&id.collection)?;
         let old = collection
             .items
@@ -288,7 +304,6 @@ impl Keyring for MemoryKeyring {
             item.secret = secret;
         }
 
-        let now = now();
         item.modified = now;
         collection.modified = now;
 
@@ -297,9 +312,10 @@ impl Keyring for MemoryKeyring {
 
     fn delete(&mut self, id: &ItemId) -> Result<Applied<()>, Refusal> {
         self.find_item(id)?;
+        let now = (self.clock)();
         let collection = self.find_open(&id.collection)?;
         collection.items.remove(&id.name);
-        collection.modified = now();
+        collection.modified = now;
 
         Ok(Applied::in_memory(()))
     }
@@ -311,6 +327,9 @@ fn id(collection: &str, name: &str) -> ItemId {
         name: name.to_owned(),
     }
 }
+
+/// Gives the seconds since 1970.
+pub type Clock = fn() -> u64;
 
 /// The seconds since 1970. A clock before that year gives 0.
 pub fn now() -> u64 {

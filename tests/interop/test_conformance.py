@@ -212,6 +212,31 @@ class CollectionTest(DaemonTest):
         second = self.client.create(session, "more", attributes, b"synthetic-more")
         self.assertNotEqual(second, new, "without `replace`, the call makes a new item")
 
+    def test_the_newest_item_comes_first(self) -> None:
+        session = self.client.open_session()
+        attributes = {"app": "x", "user": "a"}
+
+        def search() -> list[list[str]]:
+            return [
+                self.client.service("SearchItems", "a{ss}", {"app": "x"})[0],
+                self.client.collection(LOGIN, "SearchItems", "a{ss}", {"app": "x"})[0],
+            ]
+
+        first = self.client.create(session, "first", attributes, b"synthetic")
+        # A time has whole seconds.
+        time.sleep(1.1)
+        second = self.client.create(session, "second", attributes, b"synthetic")
+        self.assertEqual(search(), [[second, first]] * 2)
+
+        time.sleep(1.1)
+        self.client.item(first, "SetSecret", "(oayays)", session.seal(b"synthetic-new"))
+        self.assertEqual(search(), [[first, second]] * 2)
+
+        time.sleep(1.1)
+        self.client.item(second, "SetSecret", "(oayays)", session.seal(b"synthetic-new"))
+        replaced = self.client.create(session, "new", attributes, b"synthetic", replace=True)
+        self.assertEqual(replaced, second)
+
     def test_replace_keeps_an_item_with_more_attributes(self) -> None:
         session = self.client.open_session()
         kept = self.client.create(session, "a", {"app": "x", "user": "a"}, b"synthetic-kept")

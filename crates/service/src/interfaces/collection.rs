@@ -54,7 +54,7 @@ impl Collection {
         Err(Error::not_supported("the end of a collection"))
     }
 
-    /// Find the items of this collection that have each of the attributes.
+    /// Find the items of this collection that have each of the attributes. The newest one comes first.
     #[zbus(out_args("results"))]
     async fn search_items(
         &self,
@@ -72,7 +72,7 @@ impl Collection {
             })
             .await?;
 
-        Ok(found.iter().map(path::item).collect())
+        Ok(found.iter().map(|item| path::item(&item.id)).collect())
     }
 
     /// Store a secret. With `replace`, it takes the place of an item that has exactly the

@@ -4,8 +4,8 @@ use cifra_control::{Code, Report};
 use cifra_store::Secret;
 
 use crate::keyring::{
-    Applied, Attributes, CollectionInfo, DEFAULT, Edit, ItemId, ItemInfo, KeyState, Keyring, LOGIN,
-    LOGIN_LABEL, NewItem, OpenFault, Refusal, StorageFault, StoreReport, Stored,
+    Applied, Attributes, CollectionInfo, DEFAULT, Edit, Found, ItemId, ItemInfo, KeyState, Keyring,
+    LOGIN, LOGIN_LABEL, NewItem, OpenFault, Refusal, StorageFault, StoreReport, Stored,
 };
 
 /// It refuses each secret, each search and each password at once, and it reads no file of the store.
@@ -57,7 +57,7 @@ impl Keyring for WaitingKeyring {
         Err(REFUSAL)
     }
 
-    fn search(&self, _: &str, _: &Attributes) -> Result<Vec<ItemId>, Refusal> {
+    fn search(&self, _: &str, _: &Attributes) -> Result<Vec<Found>, Refusal> {
         Err(REFUSAL)
     }
 

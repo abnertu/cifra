@@ -11,6 +11,7 @@ mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
     use std::{env, fs, process, thread};
 
@@ -53,7 +54,15 @@ mod tests {
     }
 
     fn keyring(directory: &FaultFs) -> DurableKeyring {
-        DurableKeyring::new(Store::on(directory.clone()).hold().unwrap())
+        DurableKeyring::with_clock(Store::on(directory.clone()).hold().unwrap(), time)
+    }
+
+    /// The clock of both keyrings. The newest item of a search comes first, so a second that
+    /// passes between the two would be a difference.
+    static TIME: AtomicU64 = AtomicU64::new(1);
+
+    fn time() -> u64 {
+        TIME.load(Ordering::Relaxed)
     }
 
     /// Numbers that depend on the seed alone (xorshift).
@@ -156,7 +165,7 @@ mod tests {
             .search(LOGIN, attributes)
             .unwrap()
             .iter()
-            .map(|found| items.iter().position(|id| id == found).unwrap())
+            .map(|found| items.iter().position(|id| *id == found.id).unwrap())
             .collect()
     }
 
@@ -237,12 +246,14 @@ mod tests {
         let directory = new_store();
         let mut durable = keyring(&directory);
         open(&mut durable, &directory);
-        let mut memory = MemoryKeyring::new();
+        let mut memory = MemoryKeyring::with_clock(time);
 
         for call in 0..2000 {
             let queries = [0, 1, 2, 3].map(|most| random.attributes(most));
             let act = random.below(20);
             if act > 1 {
+                // Some changes share a second.
+                TIME.fetch_add(u64::from(random.below(3) == 0), Ordering::Relaxed);
                 let [ours, theirs] = change(&mut random, &mut durable, &mut memory);
                 assert_eq!(ours, theirs, "MODEL_SEED={seed}, call {call}");
             } else {

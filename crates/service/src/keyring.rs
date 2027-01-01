@@ -105,6 +105,15 @@ pub struct ItemId {
     pub name: String,
 }
 
+/// An item that a search found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// The place of the item.
+    pub id: ItemId,
+    /// The time of the last change, in seconds since 1970.
+    pub modified: u64,
+}
+
 /// The open parts of a collection.
 pub struct CollectionInfo {
     /// The label that a program shows.
@@ -321,12 +330,13 @@ pub trait Keyring: Send + 'static {
         Ok((info.label, info.locked))
     }
 
-    /// The items of a collection that have each of these attributes, also when it is locked.
+    /// The items of a collection that have each of these attributes, also when it is locked. The
+    /// newest one comes first, because a client such as `secret-tool lookup` takes the first one.
     ///
     /// # Errors
     ///
     /// `Refusal::NoSuchObject`.
-    fn search(&self, collection: &str, attributes: &Attributes) -> Result<Vec<ItemId>, Refusal>;
+    fn search(&self, collection: &str, attributes: &Attributes) -> Result<Vec<Found>, Refusal>;
 
     /// The parts of an item without its secret.
     ///

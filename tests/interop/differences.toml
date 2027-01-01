@@ -193,6 +193,13 @@ reason = "The new item has another path than the one that it replaces. In Cifra 
 
 [[difference]]
 provider = "oo7"
+case = "CollectionTest.test_the_newest_item_comes_first"
+result = "another answer"
+class = "choice"
+reason = "The draft names no order. The provider does not sort by time. Cifra gives the newest item first, as gnome-keyring does, because `secret-tool lookup` takes the first one."
+
+[[difference]]
+provider = "oo7"
 case = "ItemTest.test_a_locked_item_refuses_each_access"
 result = "no error"
 class = "choice"

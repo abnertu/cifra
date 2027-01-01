@@ -18,7 +18,7 @@ Always answer `NotSupported`.
 
 ### Collection.SearchItems
 
-Find the items of this collection that have each of the attributes.
+Find the items of this collection that have each of the attributes. The newest one comes first.
 
 | Argument     | Type    | Direction |
 | ------------ | ------- | --------- |
@@ -231,7 +231,7 @@ The daemon cannot create another collection yet, and then answers `NotSupported`
 
 ### Service.SearchItems
 
-Find the items of all collections that have each of the attributes.
+Find the items of all collections that have each of the attributes. The newest one comes first.
 
 While a file of the store has a fault, the answer is `IOError` and no empty list. A client would otherwise take the fault for a new keyring.
 

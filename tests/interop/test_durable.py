@@ -100,7 +100,9 @@ class LockedTest(DurableTest):
     def setUp(self) -> None:
         super().setUp()
         self.expected = self.read_login()
-        self.found = [path_of(item) for item in self.expected.items if "number" in item.attributes]
+        numbered = [path_of(item) for item in self.expected.items if "number" in item.attributes]
+        # The newest item comes first.
+        self.found = numbered[::-1]
         self.assertEqual(len(self.found), 10)
 
     def assert_locked_view(self) -> None:
@@ -123,7 +125,7 @@ class LockedTest(DurableTest):
         self.assertEqual(client.service("SearchItems", "a{ss}", SEARCH), ([], self.found))
         self.assertEqual(
             client.collection(DEFAULT, "SearchItems", "a{ss}", {**SEARCH, "number": "3"}),
-            ([self.found[2]],),
+            ([self.found[-3]],),
         )
         self.assertEqual(client.service("SearchItems", "a{ss}", {"number": "none"}), ([], []))
         # One item has one path.
@@ -218,6 +220,29 @@ class LockedTest(DurableTest):
 
             self.assertEqual(self.locked_memory(), before)
             self.assert_locked_view()
+
+
+class OrderTest(DurableTest):
+    """A search gives the newest item first, also when the keyring is locked."""
+
+    def test_the_newest_item_comes_first(self) -> None:
+        # The synthetic items have ascending times. So the numbers 10 to 1 are the right order.
+        older = [path_of(item) for item in reversed(self.read_login().items[:10])]
+        self.unlock()
+        session = self.client.open_session()
+        edited = older.pop(4)
+        self.client.item(edited, "SetSecret", "(oayays)", session.seal(b"synthetic"))
+        attributes = {"application": "cifra"}
+        # Most of these have the same time, and then the last one is the newest.
+        new = [self.client.create(session, "new", attributes, b"synthetic") for _ in range(20)]
+        times = [self.client.get(item, "Item", "Modified")[1] for item in new]
+        self.assertLess(len(set(times)), len(times))
+        expected = [*reversed(new), edited, *older]
+
+        self.assertEqual(self.client.service("SearchItems", "a{ss}", attributes), (expected, []))
+
+        self.cifra("lock")
+        self.assertEqual(self.client.service("SearchItems", "a{ss}", attributes), ([], expected))
 
 
 class PromptTest(DurableTest):

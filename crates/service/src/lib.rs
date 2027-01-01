@@ -27,7 +27,7 @@ pub use control::{Control, Ended, Locks};
 pub use durable::DurableKeyring;
 pub use interfaces::WireSecret;
 pub use keyring::Keyring;
-pub use memory::MemoryKeyring;
+pub use memory::{Clock, MemoryKeyring};
 pub use waiting::WaitingKeyring;
 
 use clients::Clients;

@@ -173,6 +173,7 @@ impl Owned {
 
             self.is_wait_told = false;
             if let Ok(items) = self.keyring.search(name, &Attributes::new()) {
+                let items = items.into_iter().map(|item| item.id).collect();
                 self.announce(Change::Readable(items));
             }
         }

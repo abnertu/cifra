@@ -10,9 +10,9 @@ The cases in `tests/interop/test_conformance.py` follow the draft 0.2 of the [Se
 
 | Provider | Cases | Cases that pass |
 | --- | --- | --- |
-| Cifra | 41 | 41 |
-| gnome-keyring 50.0 | 30 | 20 |
-| oo7 0.6.0 | 30 | 16 |
+| Cifra | 42 | 42 |
+| gnome-keyring 50.0 | 31 | 21 |
+| oo7 0.6.0 | 31 | 16 |
 
 ## gnome-keyring
 
@@ -49,6 +49,7 @@ The cases in `tests/interop/test_conformance.py` follow the draft 0.2 of the [Se
 | `CollectionTest.test_a_locked_collection_refuses_a_change` | another answer | choice | `CreateItem` returns a prompt, which the draft permits. Cifra returns the error `IsLocked`. |
 | `CollectionTest.test_replace_keeps_an_item_with_more_attributes` | error `UnknownObject` | choice | The call replaces an item that has the given attributes and more of them. In Cifra, only the same set of attributes is a match, so the other item keeps its secret. |
 | `CollectionTest.test_replace_takes_the_item_with_the_same_attributes` | another answer | choice | The new item has another path than the one that it replaces. In Cifra the path stays. |
+| `CollectionTest.test_the_newest_item_comes_first` | another answer | choice | The draft names no order. The provider does not sort by time. Cifra gives the newest item first, as gnome-keyring does, because `secret-tool lookup` takes the first one. |
 | `ItemTest.test_a_locked_item_refuses_each_access` | no error | choice | `Delete` returns a prompt, which the draft permits. Cifra returns the error `IsLocked`. |
 | `ItemTest.test_delete_removes_only_the_item` | error `UnknownObject` | choice | The draft names the error `NoSuchObject` and gives it to no call. The provider answers the error of D-Bus. |
 | `ItemTest.test_properties` | another answer | choice | The provider adds the attribute `xdg:content-type` to the attributes of the client. |

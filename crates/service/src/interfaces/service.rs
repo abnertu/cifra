@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use cifra_transport::{DH, PLAIN, Transport};
@@ -84,7 +85,7 @@ impl Service {
         Ok((path::child(path::COLLECTIONS, &collection), path::none()))
     }
 
-    /// Find the items of all collections that have each of the attributes.
+    /// Find the items of all collections that have each of the attributes. The newest one comes first.
     ///
     /// While a file of the store has a fault, the answer is `IOError` and no empty list. A client
     /// would otherwise take the fault for a new keyring.
@@ -106,10 +107,16 @@ impl Service {
                     } else {
                         &mut unlocked
                     };
-                    list.extend(found.iter().map(path::item));
+                    list.extend(found);
                 }
 
-                Ok((unlocked, locked))
+                Ok([unlocked, locked]
+                    .map(|mut list| {
+                        list.sort_by_key(|item| Reverse(item.modified));
+
+                        list.iter().map(|item| path::item(&item.id)).collect()
+                    })
+                    .into())
             })
             .await
     }
