@@ -10,7 +10,7 @@ The store is a directory with these files:
 - `<name>.collection.prev` and `<name>.collection.snapshot.<generation>` hold older generations of that collection, in the same format. `<generation>` is a decimal number without leading zeros. A reader checks such a file as `<name>.collection`.
 - `<name>.collection.refused.<n>` holds a broken file that a recovery replaced. No reader opens it as a collection.
 
-A reader ignores each other name, such as the file `lock` of an earlier build.
+A reader ignores each other name.
 
 The section [Sources](#sources) names the document behind each primitive and number. The reasons for the design are in [ADR 0004](adr/0004-store-format.md) and [ADR 0011](adr/0011-key-slots-and-file-authentication.md).
 
