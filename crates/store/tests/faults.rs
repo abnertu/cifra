@@ -1971,6 +1971,28 @@ mod tests {
         assert!(directory.files()["keys.copy"] == old);
     }
 
+    #[test]
+    fn a_new_password_replaces_no_broken_keys() {
+        let (files, unlocked) = new_store();
+        let directory = FaultFs::with(&files);
+        let store = hold(&directory);
+        change_password(&store, &unlocked).unwrap();
+        directory.put("keys.copy", &files["keys.copy"]);
+        directory.decay("keys", |bytes| flip(bytes));
+        let before = directory.files();
+
+        // The old password opens the copy, and only the broken `keys` has the slot of the new one.
+        let change = store.change_password(&password("one"), &password("three"), Cost::FLOOR);
+        assert!(matches!(change, Err(Error::KeysRefused(_))), "{change:?}");
+        assert!(directory.files() == before);
+
+        // The repair gives up the broken `keys`, and then a change goes on.
+        let unlocked = store.unlock(&password("one")).unwrap();
+        store.repair(&unlocked).unwrap();
+        change_password(&store, &store.unlock(&password("one")).unwrap()).unwrap();
+        assert!(store.unlock(&password("two")).is_ok());
+    }
+
     /// A store whose two key files are lost, with the open collection.
     fn without_keys(files: &Files, unlocked: &Unlocked) -> (FaultFs, Held, Collection) {
         let directory = FaultFs::with(files);

@@ -72,7 +72,10 @@ impl Cause {
         match error {
             Error::Missing { .. } => Self::Missing,
             Error::Refused { file, reason } if file == FILE => Self::Refused(*reason),
-            Error::Refused { .. } | Error::NoKeyFile | Error::KeysUnreadable => Self::NoKeyFile,
+            Error::Refused { .. }
+            | Error::NoKeyFile
+            | Error::KeysUnreadable
+            | Error::KeysRefused(_) => Self::NoKeyFile,
             error => Self::Fault(error.to_string()),
         }
     }
@@ -680,7 +683,8 @@ fn code(error: &Error, has_store: bool) -> Code {
         Error::Refused { .. }
         | Error::Missing { .. }
         | Error::NoKeyFile
-        | Error::KeysUnreadable => Code::Refused,
+        | Error::KeysUnreadable
+        | Error::KeysRefused(_) => Code::Refused,
         Error::Fault(Fault::Resources) => Code::Resources,
         _ => Code::Fault,
     }

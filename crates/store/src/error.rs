@@ -25,6 +25,9 @@ pub enum Error {
     NoKeyFile,
     /// The system cannot read `keys` now, so no change may replace it.
     KeysUnreadable,
+    /// `keys` breaks this rule and can be newer than the `keys.copy` that opened, so no new
+    /// password goes over it.
+    KeysRefused(Reason),
     /// The change would pass this limit.
     Limit(&'static str),
     /// The change would break this other rule.
@@ -118,6 +121,11 @@ impl fmt::Display for Error {
                 "keys: refused (unreadable). Nothing was written, because the error can pass and \
                  keys.copy can be older. To use keys.copy, move keys away and run \
                  `cifra verify --repair`",
+            ),
+            Self::KeysRefused(reason) => write!(
+                formatter,
+                "keys: refused ({reason}). Nothing was written, because keys.copy can be older. \
+                 To give up keys and use keys.copy, run `cifra verify --repair`"
             ),
             Self::Limit(rule) | Self::Invalid(rule) => formatter.write_str(rule),
             Self::Fault(fault) => fault.fmt(formatter),

@@ -263,7 +263,8 @@ impl Failure {
                     Error::Refused { .. }
                     | Error::Missing { .. }
                     | Error::NoKeyFile
-                    | Error::KeysUnreadable => 6,
+                    | Error::KeysUnreadable
+                    | Error::KeysRefused(_) => 6,
                     _ => 1,
                 };
 

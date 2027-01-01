@@ -857,6 +857,7 @@ impl Held {
     ///
     /// `Error::InUse` when the key file is not the one that was unlocked. `Reason::Version`
     /// while one of the key files is of a later version, and `Error::KeysUnreadable`.
+    /// `Error::KeysRefused` when `keys.copy` opened beside a refused `keys`.
     /// `Error::CopyStale` when only `keys` is safe, and each other error of a write.
     pub fn replace_password(
         &self,
@@ -869,7 +870,14 @@ impl Held {
             .file
             .with_slot_replaced(&unlocked.master, unlocked.slot, new, cost)
             .map_err(|failure| Error::of_file(unlocked.chosen.name.as_str(), failure))?;
-        self.read_unchanged(unlocked)?;
+        let other = self.read_unchanged(unlocked)?;
+        // The old password can open an old copy beside a newer broken `keys`.
+        if unlocked.chosen.name == KeyFileName::Copy
+            && let FileState::Refused(reason) = other
+        {
+            return Err(Error::KeysRefused(reason));
+        }
+
         self.write_keys(&keys)?;
 
         Ok(Report {
