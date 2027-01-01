@@ -1106,6 +1106,10 @@ class ControlTest(DurableTest):
 class LostFileTest(DurableTest):
     """The keys go with `cifra lock`. Before that, the memory can hold the only good copy."""
 
+    # In memory, a write through a mapping never sets the time of a file. On a disk, the first one
+    # after each write-back does.
+    place = "/dev/shm"
+
     def drop_keys(self) -> None:
         """Make the daemon drop its keys."""
         self.cifra("lock")
@@ -1142,9 +1146,6 @@ class LostFileTest(DurableTest):
             for name in names:
                 file = stack.enter_context((self.store / name).open("r+b"))
                 page = stack.enter_context(mmap.mmap(file.fileno(), 0))
-                # The first write through a mapping sets the time of the file, and the next one
-                # does not. So the block sees the file after the first one.
-                page[-1] = page[-1]
                 pages.append((file.fileno(), page))
 
             yield
