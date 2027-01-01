@@ -57,6 +57,7 @@ NixOS writes the stack of `passwd` itself. `pam_unix` is `sufficient` there, whi
   - `/nix/store`, `/proc`, `/sys` and a small `/dev` without the terminals.
 - The service cannot read a key in a keyring of the kernel, such as a ticket of Kerberos.
 - `$XDG_DATA_HOME` must be below `/home`. The service does not start with another place, or when the kernel gives no user namespace.
+- A deployment by Home Manager keeps the running daemon, because both units have `X-SwitchMethod=keep-old`. `sd-switch` 0.6.3 honors this key. A restart would lock the keyring, and a client at a prompt would wait without an end. The new build starts with the next user manager, which comes after a logout of each session. `loginctl enable-linger` keeps the old one until the next boot.
 - The sandbox needs the directory of the store at each start. After you move that directory away, run `systemctl --user restart cifra.socket`, which makes a new one.
 - 2 seconds after a crash, systemd starts the service again, and the keyring is locked. `journalctl --user --unit=cifra.service` shows why the service ended.
 

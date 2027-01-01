@@ -24,7 +24,7 @@ import login_faults  # noqa: E402
 import login_units  # noqa: E402
 import login_unlock  # noqa: E402
 import soak_unit  # noqa: E402
-from vm import ALICE, DATA, RUNTIME, SOCKET, Vm  # noqa: E402
+from vm import ALICE, DATA, RUNTIME, SOCKET, Vm, check  # noqa: E402
 
 NAME = "cifra-arch-login"
 IMAGE = f"localhost/{NAME}"
@@ -224,6 +224,33 @@ def soak(vm: Container) -> None:
     soak_unit.withdraw(vm)
 
 
+def update(vm: Container) -> None:
+    """a generation with other unit files keeps the daemon, which holds the key"""
+    login_units.check_open(vm)
+    show = ("systemctl", "--user", "show", "--value")
+    before = [vm.alice(*show, "--property=MainPID", "cifra.service")]
+    before.append(vm.alice(*show, "--property=ActiveEnterTimestampMonotonic", "cifra.socket"))
+    # The same programs at their own store path, as a new build would have them.
+    fixture = f"{vm.tools['fixture']}/bin"
+    programs = vm.succeed(f"dirname $(readlink -f {fixture}/cifrad)").strip()
+    vm.succeed(f"""
+        cp -rL {soak_unit.UNITS} /tmp/before
+        for unit in cifra.socket cifra.service; do
+          sed 's|{fixture}/|{programs}/|' /tmp/before/$unit > /tmp/$unit
+          rm {soak_unit.UNITS}/$unit
+          cp /tmp/$unit {soak_unit.UNITS}/
+        done
+    """)
+    vm.alice(vm.tools["sd_switch"], "--old-units", "/tmp/before", "--new-units", soak_unit.UNITS)
+    after = [vm.alice(*show, "--property=MainPID", "cifra.service")]
+    after.append(vm.alice(*show, "--property=ActiveEnterTimestampMonotonic", "cifra.socket"))
+    check(after == before, before, after)
+    check(vm.report()["login.collection"].startswith("open"), vm.report())
+    # The next start takes the new files.
+    for unit, prop in (("cifra.service", "ExecStart"), ("cifra.socket", "ExecStartPre")):
+        check(programs in vm.alice(*show, f"--property={prop}", unit), unit)
+
+
 def main() -> None:
     tools = json.loads(Path(sys.argv[1]).read_text())
     build_image()
@@ -237,6 +264,9 @@ def main() -> None:
             # Nobody knows the password of the last keyring.
             login_faults.fresh(vm)
             login_units.many_starts(vm)
+
+        with vm.subtest(f"update: {update.__doc__}"):
+            update(vm)
 
         login_faults.run(vm)
         with vm.subtest(f"soak: {soak.__doc__}"):

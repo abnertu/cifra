@@ -28,6 +28,8 @@ pkgs.runCommand "cifra-fixture"
     socket = ''
       [Unit]
       Description=Control socket of the keyring Cifra
+      # As for the service.
+      X-SwitchMethod=keep-old
       # A unit at its start limit stays down, and the keyring would be gone until the next login.
       StartLimitIntervalSec=0
 
@@ -46,6 +48,9 @@ pkgs.runCommand "cifra-fixture"
     service = ''
       [Unit]
       Description=Keyring Cifra
+      # sd-switch of Home Manager leaves the daemon alone when a new build changes this file. A new daemon
+      # would be locked, and a client at a prompt would never go on. The next session starts the new build.
+      X-SwitchMethod=keep-old
       # On Arch Linux, only dbus.socket sets the address of the bus.
       Requires=cifra.socket dbus.socket
       After=cifra.socket dbus.socket
