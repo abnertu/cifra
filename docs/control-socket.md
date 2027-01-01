@@ -150,8 +150,9 @@ The old store opens again when its password comes back.
 A `keys` that is refused can be newer than the `keys.copy` that opened. When a new password meets one:
 
 1. Lock and unlock the screen. When the password of the login opens `keys.copy`, this repairs `keys`.
-2. If the state stays, stop the daemon and run `cifra verify --repair` with the last password that opened the keyring. This gives up the slots of the refused file.
-3. Start the daemon, and run `cifra repair-password`.
+2. If the state stays, stop the daemon and move `keys` out of the store. The moved file keeps its slots.
+3. Run `cifra verify --repair` with the last password that opened the keyring.
+4. Start the daemon, and run `cifra repair-password`.
 
 ## Report
 
