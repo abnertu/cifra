@@ -623,6 +623,24 @@ class FailedWriteTest(CommandTest):
                 self.assertIn(f"{newer}: refused (version)", self.change_password(status=6))
                 self.assertEqual(self.key_files(), before)
 
+    def test_the_way_out_keeps_a_refused_file(self) -> None:
+        old = (self.store / "keys.copy").read_bytes()
+        self.change_password()
+        keys, away = self.store / "keys", self.home / "keys"
+        broken = keys.read_bytes()[:-1]
+        keys.write_bytes(broken)
+        (self.store / "keys.copy").write_bytes(old)
+        # The old password opens the old copy, and only the broken file has the new one.
+        hint = "move keys away and run `cifra verify --repair`"
+        self.assertIn(hint, self.change_password(status=6))
+        self.assertEqual(self.key_files(), [broken, old])
+
+        keys.rename(away)
+        self.run_store("verify", "--repair", text=b"synthetic\n")
+        self.change_password()
+        read_key_file(keys, b"changed")
+        self.assertEqual(away.read_bytes(), broken)
+
     def test_a_copy_that_cannot_be_written(self) -> None:
         _, before = self.key_files()
         blocker = self.store / ".keys.copy.new"

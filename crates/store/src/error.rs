@@ -125,7 +125,7 @@ impl fmt::Display for Error {
             Self::KeysRefused(reason) => write!(
                 formatter,
                 "keys: refused ({reason}). Nothing was written, because keys.copy can be older. \
-                 To give up keys and use keys.copy, run `cifra verify --repair`"
+                 To use keys.copy, move keys away and run `cifra verify --repair`"
             ),
             Self::Limit(rule) | Self::Invalid(rule) => formatter.write_str(rule),
             Self::Fault(fault) => fault.fmt(formatter),
