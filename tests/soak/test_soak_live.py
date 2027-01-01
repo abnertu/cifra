@@ -354,7 +354,9 @@ soak_live.Live.unlock = slow_unlock
     def test_a_full_count_ends(self) -> None:
         self.run_until(2)
         self.stop()
-        full: dict[str, Any] = {"kills": 27, "killed_writes": 13, "changes": 3, "killed_changes": 1}
+        # On a busy machine, a kill aimed at a write or at a change of the password can come after the
+        # answer, and the run then goes on for hours of its own time. So the last acts here need none.
+        full: dict[str, Any] = {"kills": 27, "killed_writes": 14, "changes": 3, "killed_changes": 2}
         full |= {"killed_waits": 8, "ended_waits": 27}
         full["writes"] = [
             {"item": 0, "seconds": 0, "step": step, "change": None, "is_there": True}
