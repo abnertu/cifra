@@ -4,10 +4,13 @@
 #![forbid(unsafe_code)]
 
 mod control;
+mod export;
 mod import;
+mod items;
 mod pam;
 mod password;
 mod recover;
+mod target;
 
 use std::io::{self, Write};
 use std::panic;
@@ -32,7 +35,7 @@ use crate::password::Passwords;
 /// that variable. Each password is one line of standard input. A terminal does not show it.
 ///
 /// Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 4 when this build
-/// refuses the keyring file of a user, 5 for a wrong password,
+/// refuses the keyring file or the bus of a user, 5 for a wrong password,
 /// 6 when a file of the store is refused, `keys.copy` is not the same as `keys`, or `status`
 /// has a line that needs a person, or `import` finds an item that it cannot carry or that
 /// differs, 8 when the daemon gave no answer in time.
@@ -75,6 +78,22 @@ enum Command {
         verify: bool,
         #[command(flatten)]
         kdf: Kdf,
+    },
+    /// Write the items of the store into another keyring, and delete nothing there.
+    ///
+    /// The target must be gnome-keyring, with its keyring `login` open and as the default one. This
+    /// command only reads the store. It needs no daemon of Cifra, and it takes no lock.
+    ///
+    /// An item of the target with equal attributes gets the secret and the label of the store when
+    /// those are newer. The target keeps its own secret when that one is newer, and each item that
+    /// the store does not have. A stopped command can run again.
+    ///
+    /// The output holds no label, no attribute and no secret. It shows the item IDs of each secret
+    /// that is newer in the target.
+    Export {
+        /// Write to the program that owns org.freedesktop.secrets.
+        #[arg(long, required = true)]
+        to_service: bool,
     },
     /// Open each file of the store, and print its state.
     ///
@@ -357,6 +376,7 @@ fn run(command: Command) -> Result<(), Failure> {
             ..
         } => import::dry_run(&file),
         Command::Import { file, kdf, .. } => import::import(&file, kdf.cost()?),
+        Command::Export { .. } => export::export(),
         Command::Verify {
             no_password,
             repair,

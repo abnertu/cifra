@@ -23,6 +23,7 @@ let
     tests = "${../tests/login}";
     soak = "${soak}";
     sd_switch = "${pkgs.sd-switch}/bin/sd-switch";
+    strace = "${pkgs.strace}/bin/strace";
   };
 
   user = {

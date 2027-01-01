@@ -14,6 +14,8 @@ use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use cifra_crypto::SecretBytes;
 use zeroize::Zeroizing;
 
+use crate::group::Private;
+
 /// The name of the algorithm without encryption.
 pub const PLAIN: &str = "plain";
 
@@ -25,7 +27,7 @@ const BLOCK: usize = 16;
 /// A fault of a transfer.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
-    /// The client sent a public key or a secret that the algorithm does not accept.
+    /// The other side sent a public key or a secret that the algorithm does not accept.
     ///
     /// One error covers each fault, with no detail. It still shows a wrong padding, so
     /// whoever may call `open` can decrypt a captured secret by trial. Let only the client
@@ -54,6 +56,31 @@ pub enum Transport {
 /// The AES key of a session.
 pub struct SessionKey(Zeroizing<[u8; BLOCK]>);
 
+/// The key pair of a client that waits for the public key of the service.
+pub struct Offer(Private);
+
+impl Offer {
+    /// Make the key pair. Returns the public key for `OpenSession` too.
+    ///
+    /// # Errors
+    ///
+    /// `Error::NoRandom`.
+    pub fn make() -> Result<(Self, Vec<u8>), Error> {
+        let (private, public) = Private::make()?;
+
+        Ok((Self(private), public))
+    }
+
+    /// Agree on a key with the service.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Invalid` for a public key that gives a predictable shared secret.
+    pub fn accept(self, service_public: &[u8]) -> Result<Transport, Error> {
+        Ok(Transport::Dh(SessionKey(self.0.agree(service_public)?)))
+    }
+}
+
 impl Transport {
     /// Agree on a key with a client. Returns the public key of the service too.
     ///
@@ -62,12 +89,12 @@ impl Transport {
     /// `Error::Invalid` for a public key that gives a predictable shared secret,
     /// and `Error::NoRandom`.
     pub fn agree(client_public: &[u8]) -> Result<(Self, Vec<u8>), Error> {
-        let (key, public) = group::agree(client_public)?;
+        let (private, public) = Private::make()?;
 
-        Ok((Self::Dh(SessionKey(key)), public))
+        Ok((Self::Dh(SessionKey(private.agree(client_public)?)), public))
     }
 
-    /// Encode a secret for the client.
+    /// Encode a secret for the other side.
     ///
     /// # Errors
     ///
@@ -91,7 +118,7 @@ impl Transport {
         })
     }
 
-    /// Decode a secret of the client.
+    /// Decode a secret of the other side.
     ///
     /// # Errors
     ///

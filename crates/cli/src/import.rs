@@ -15,13 +15,12 @@ use rustix::fs::{Mode, OFlags, open};
 use rustix::io::Errno;
 use rustix::process::getuid;
 
+use crate::items::{Entry, LOGIN, read_login};
 use crate::password::Passwords;
 use crate::{Failure, GUARDED, announce, control, data_directory, now, print};
 
 /// The content type that gnome-keyring answers for each item. Its file has none.
 const CONTENT_TYPE: &str = "text/plain";
-/// The collection that takes the items.
-const LOGIN: &str = "login";
 const KINDS: [Kind; 6] = [
     Kind::Generic,
     Kind::Network,
@@ -238,18 +237,6 @@ impl Source {
     }
 }
 
-/// An item of one side of the comparison.
-struct Entry {
-    /// The ID in its own file.
-    id: u64,
-    /// The ID that an import gives to an item of the old file, and the own one in the store.
-    place: u64,
-    created: u64,
-    modified: u64,
-    meta: Meta,
-    secret: Secret,
-}
-
 /// What the old file has.
 struct Old {
     items: Vec<Entry>,
@@ -377,22 +364,7 @@ const EQUAL: usize = 2;
 
 /// Print how the items of the old file and those of the store differ.
 fn compare(old: &Old, store: &Store, password: &Guarded) -> Result<(), Failure> {
-    let unlocked = store.unlock(password)?;
-    let login = store.collection(LOGIN, &unlocked)?;
-    let damaged =
-        |failure: cifra_store::Failure| Failure::Refused(6, format!("login.collection: {failure}"));
-    let mut new = Vec::new();
-    for item in login.items() {
-        new.push(Entry {
-            id: item.id,
-            place: item.id,
-            created: item.created,
-            modified: item.modified,
-            meta: login.meta(item.id).map_err(damaged)?,
-            secret: login.secret(item.id).map_err(damaged)?,
-        });
-    }
-
+    let new = read_login(store, password)?;
     let mut left: Vec<&Entry> = old.items.iter().collect();
     let mut free: Vec<&Entry> = new.iter().collect();
     let mut same: usize = 0;

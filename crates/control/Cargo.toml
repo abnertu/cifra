@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 rustix.workspace = true
+zbus.workspace = true
 
 [lints]
 workspace = true

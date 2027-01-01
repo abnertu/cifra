@@ -1,44 +1,27 @@
 //! The choice of the bus: which one the daemon serves, and which one it refuses.
 
-use std::env;
-use std::fs;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
-
+use cifra_control::guard::{BusRefusal, session_bus};
 use futures_util::StreamExt;
-use rustix::process::getuid;
-use zbus::address::Transport;
-use zbus::address::transport::UnixSocket;
 use zbus::fdo::{self, DBusProxy, NameOwnerChangedStream, RequestNameFlags, RequestNameReply};
 use zbus::names::{OwnedUniqueName, WellKnownName};
-use zbus::{Address, Connection, connection};
+use zbus::{Connection, connection};
 
 use crate::Failure;
 
 /// The name that a provider of the Secret Service API owns.
 const NAME: &str = "org.freedesktop.secrets";
 
-/// Connect to the bus of `DBUS_SESSION_BUS_ADDRESS`, unless a login session uses it.
+/// Connect to the session bus, unless a login session uses it.
 ///
-/// Until the gates of ADR 0008 pass, no real secret may reach this daemon. So it
-/// also refuses an address that it cannot compare with the bus of the login session. The feature
-/// `fixture` takes the guard away, for the package that only a test machine installs.
+/// Until the gates of ADR 0008 pass, no real secret may reach this daemon. The feature `fixture`
+/// takes the guard away, for the package that only a test machine installs.
 pub async fn connect() -> Result<Connection, Failure> {
-    let is_guarded = !cfg!(feature = "fixture");
-    let socket = socket().ok_or_else(|| {
-        if is_guarded {
-            Failure::LoginBus
-        } else {
+    let address = session_bus(!cfg!(feature = "fixture")).map_err(|refusal| match refusal {
+        BusRefusal::Login => Failure::LoginBus,
+        BusRefusal::Address => {
             Failure::Fault("DBUS_SESSION_BUS_ADDRESS names no single socket file".to_owned())
         }
     })?;
-    if is_guarded && login_sockets().any(|login| is_same_file(&socket, &login)) {
-        return Err(Failure::LoginBus);
-    }
-
-    let address = Address::new(Transport::Unix(zbus::address::transport::Unix::new(
-        UnixSocket::File(socket),
-    )));
 
     Ok(connection::Builder::address(address).build().await?)
 }
@@ -121,40 +104,4 @@ impl Queue {
             .map(drop)
             .ok_or_else(|| Failure::Fault("the bus ended".to_owned()))
     }
-}
-
-/// The socket file of the session bus, when the address names exactly one.
-fn socket() -> Option<PathBuf> {
-    let address = env::var("DBUS_SESSION_BUS_ADDRESS").ok()?;
-    if address.contains(';') {
-        return None;
-    }
-
-    match address.parse::<Address>().ok()?.transport() {
-        Transport::Unix(unix) => match unix.path() {
-            UnixSocket::File(path) => Some(path.clone()),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// The places where the bus of a login session listens.
-fn login_sockets() -> impl Iterator<Item = PathBuf> {
-    let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    let default = PathBuf::from(format!("/run/user/{}", getuid().as_raw()));
-
-    runtime
-        .into_iter()
-        .chain([default])
-        .map(|directory| directory.join("bus"))
-}
-
-/// Compare the files and not the names, because a link has another name.
-fn is_same_file(first: &Path, second: &Path) -> bool {
-    let (Ok(first_file), Ok(second_file)) = (fs::metadata(first), fs::metadata(second)) else {
-        return first == second;
-    };
-
-    (first_file.dev(), first_file.ino()) == (second_file.dev(), second_file.ino())
 }

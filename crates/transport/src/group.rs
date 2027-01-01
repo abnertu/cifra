@@ -25,16 +25,26 @@ type Element = ConstMontyForm<Prime, { U1024::LIMBS }>;
 
 const GENERATOR: Element = Element::new(&U1024::from_u8(2));
 
-/// Make a key pair, and derive the AES key from it and from the public key of the client.
-pub fn agree(client_public: &[u8]) -> Result<(Zeroizing<[u8; BLOCK]>, Vec<u8>), Error> {
-    let peer = parse_public(client_public)?;
-    let mut random = Zeroizing::new([0; LENGTH]);
-    getrandom::fill(&mut *random).map_err(|_| Error::NoRandom)?;
-    let private = Zeroizing::new(U1024::from_be_slice(&*random));
-    let public = GENERATOR.pow(&private).retrieve().to_be_bytes();
-    let shared = Zeroizing::new(peer.pow(&private).retrieve());
+/// The private key of one side.
+pub struct Private(Zeroizing<U1024>);
 
-    Ok((derive(&shared)?, public.as_ref().to_vec()))
+impl Private {
+    /// Make a key pair. Returns the public key too.
+    pub fn make() -> Result<(Self, Vec<u8>), Error> {
+        let mut random = Zeroizing::new([0; LENGTH]);
+        getrandom::fill(&mut *random).map_err(|_| Error::NoRandom)?;
+        let private = Zeroizing::new(U1024::from_be_slice(&*random));
+        let public = GENERATOR.pow(&private).retrieve().to_be_bytes();
+
+        Ok((Self(private), public.as_ref().to_vec()))
+    }
+
+    /// Derive the AES key from this key and the public key of the other side.
+    pub fn agree(&self, public: &[u8]) -> Result<Zeroizing<[u8; BLOCK]>, Error> {
+        let peer = parse_public(public)?;
+
+        derive(&Zeroizing::new(peer.pow(&self.0).retrieve()))
+    }
 }
 
 /// Read a big-endian public key of any length.

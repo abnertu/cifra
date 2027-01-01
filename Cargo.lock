@@ -115,8 +115,13 @@ dependencies = [
  "cifra-crypto",
  "cifra-legacy",
  "cifra-store",
+ "cifra-transport",
  "clap",
  "rustix",
+ "serde",
+ "tokio",
+ "zbus",
+ "zeroize",
 ]
 
 [[package]]
@@ -124,6 +129,7 @@ name = "cifra-control"
 version = "0.0.0"
 dependencies = [
  "rustix",
+ "zbus",
 ]
 
 [[package]]

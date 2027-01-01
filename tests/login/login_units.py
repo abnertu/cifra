@@ -2,6 +2,7 @@
 
 import json
 import re
+from pathlib import Path
 
 import outside
 from vm import ALICE, BOB, DATA, PATH, RUNTIME, SOCKET, STORE, Vm, check
@@ -18,6 +19,7 @@ def run(vm: Vm) -> None:
     vm.machine.wait_until_succeeds(f"test -S {SOCKET}", timeout=60)
     for subtest in (
         guard,
+        guard_of_passwords,
         by_hand,
         dbus,
         activation,
@@ -73,6 +75,39 @@ def guard(vm: Vm) -> None:
     output = vm.alice("env", "--unset=DBUS_SESSION_BUS_ADDRESS", "cifrad", status=1)
     check("DBUS_SESSION_BUS_ADDRESS" in output, output)
     control(vm, "start", "cifra.socket")
+
+
+def guard_of_passwords(vm: Vm) -> None:
+    """the default build opens no real keyring file, and writes to no bus of a login"""
+    home = "/home/bob"
+    keyrings = f"{home}/.local/share/keyrings"
+    program = f"{Path(vm.tools['default']).parent}/cifra"
+    bob = f"setpriv --reuid={BOB} --regid=100 --clear-groups env -i PATH={vm.path}"
+    vm.succeed(f"""
+        {bob} mkdir -p {keyrings}/below {home}/elsewhere
+        {bob} ln -s {keyrings}/below {home}/linked
+        echo synthetic | {bob} tee {keyrings}/login.keyring {keyrings}/below/login.keyring \
+          > {home}/elsewhere/login.keyring
+    """)
+    # `cifra` hides its memory, so only root sees the names in its calls.
+    trace = f"{vm.tools['strace']} --follow-forks --trace=%file --output={home}/trace"
+    for directory, file, is_opened in (
+        (home, f"{keyrings}/login.keyring", False),
+        (f"{keyrings}/below", "login.keyring", False),
+        (home, "linked/login.keyring", False),
+        (home, "elsewhere/login.keyring", True),
+    ):
+        # Another `HOME` does not move the keyrings of the user.
+        command = f"cd {directory} && {trace} {bob} HOME=/tmp {program} import --dry-run {file}"
+        status, output = vm.machine.execute(f"({command}) < /dev/null 2>&1")
+        opened = vm.machine.execute(f"grep 'open.*login[.]keyring' {home}/trace")[0] == 0
+        check(opened == is_opened, file, output)
+        check((status == 4) != is_opened, file, status, output)
+
+    command = ("env", "XDG_DATA_HOME=/tmp/guard", program)
+    vm.alice(*command, "init", "--kdf-memory", "64", text="synthetic\n")
+    output = vm.alice(*command, "export", "--to-service", status=4)
+    check("refused" in output, output)
 
 
 def by_hand(vm: Vm) -> None:

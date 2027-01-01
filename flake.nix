@@ -384,6 +384,11 @@
             timeout 600 python -B ${testSource}/tests/interop/test_import.py --verbose
           '';
 
+          # An import, changes and an export into gnome-keyring, with a stop after each call.
+          export = durableTest "export" ''
+            timeout 600 python -B ${testSource}/tests/interop/test_export.py --verbose
+          '';
+
           # Kills in the middle of writes. A kill keeps the page cache, so the tests of the store and
           # `syscall-order` hold the order of the syncs. In 60 seconds, a runner of GitHub made 129
           # rounds, and a workstation under other load 72.
