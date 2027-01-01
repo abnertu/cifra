@@ -1,0 +1,325 @@
+# Each result of another provider, and each fault of ours, that differs from a case of
+# test_conformance.py. `just conformance` compares them and writes docs/conformance.md.
+
+[[difference]]
+provider = "gnome-keyring"
+case = "ServiceTest.test_set_alias_is_refused"
+result = "no error"
+class = "fault of Cifra"
+reason = "The draft has `SetAlias`, and Cifra refuses it. Version 1 of the format stores no alias. Backlog: a stored alias with version 2."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "ServiceTest.test_the_end_of_a_collection_is_refused"
+result = "no error"
+class = "fault of Cifra"
+reason = "The draft has `Collection.Delete`, and Cifra refuses it. One call of any client would remove each password. Backlog: a deletion that keeps the file and has a way back."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "ServiceTest.test_the_session_collection_stays_open"
+result = "another answer"
+class = "choice"
+reason = "This provider locks the collection `session`. In Cifra it stays open, because no password opens it again."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "CollectionTest.test_properties"
+result = "another answer"
+class = "fault of the other"
+reason = "`Modified` of the collection is 0 after a new item. The draft has the time of the last change there."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "CollectionTest.test_replace_keeps_an_item_with_more_attributes"
+result = "another answer"
+class = "choice"
+reason = "The call replaces an item that has the given attributes and more of them. In Cifra, only the same set of attributes is a match, so the other item keeps its secret."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "ItemTest.test_delete_removes_only_the_item"
+result = "error `UnknownMethod`"
+class = "choice"
+reason = "The draft names the error `NoSuchObject` and gives it to no call. The provider answers the error of D-Bus."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "ItemTest.test_properties"
+result = "another answer"
+class = "choice"
+reason = "The provider adds the attribute `xdg:schema` to the attributes of the client."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "ItemTest.test_set_secret"
+result = "another answer"
+class = "fault of the other"
+reason = "The provider returns `text/plain` in place of the content type that the client stored."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "SessionTest.test_dh_edges"
+part = "the key 0"
+result = "error `Failed`"
+class = "choice"
+reason = "The provider refuses the key too. The draft names no error for it."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "SessionTest.test_dh_edges"
+part = "the key 1"
+result = "no error"
+class = "choice"
+reason = "The draft does not ask for a check of the key. With this key, each process that reads the bus knows the shared secret."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "SessionTest.test_dh_edges"
+part = "the key p-1"
+result = "no error"
+class = "choice"
+reason = "The draft does not ask for a check of the key. With this key, each process that reads the bus knows the shared secret."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "SessionTest.test_dh_edges"
+part = "the key p"
+result = "no error"
+class = "choice"
+reason = "The draft does not ask for a check of the key. With this key, each process that reads the bus knows the shared secret."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "SessionTest.test_dh_edges"
+part = "the key p+1"
+result = "no error"
+class = "choice"
+reason = "The draft does not ask for a check of the key. With this key, each process that reads the bus knows the shared secret."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "HostileInputTest.test_hostile_input"
+part = "an unknown item"
+result = "error `UnknownMethod`"
+class = "choice"
+reason = "The draft names the error `NoSuchObject` and gives it to no call. The provider answers the error of D-Bus."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "HostileInputTest.test_hostile_input"
+part = "an unknown collection"
+result = "error `UnknownMethod`"
+class = "choice"
+reason = "The draft names the error `NoSuchObject` and gives it to no call. The provider answers the error of D-Bus."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "HostileInputTest.test_hostile_input"
+part = "a short IV"
+result = "no error"
+class = "fault of the other"
+reason = "The draft has an IV of 16 bytes. The provider takes 15 bytes, and stores another secret than the client sent."
+
+[[difference]]
+provider = "gnome-keyring"
+case = "HostileInputTest.test_hostile_input"
+result = "another answer"
+class = "fault of the other"
+reason = "The secret is not the stored one, because the call with the short IV changed it."
+
+[[difference]]
+provider = "oo7"
+case = "ServiceTest.test_open_session"
+result = "another answer"
+class = "fault of the other"
+reason = "The output of the algorithm `plain` is an empty string in the draft. The provider returns an empty array of bytes."
+
+[[difference]]
+provider = "oo7"
+case = "ServiceTest.test_open_session_refuses_an_unknown_algorithm"
+result = "error `Error`"
+class = "fault of the other"
+reason = "The draft has the error `org.freedesktop.DBus.Error.NotSupported` for an unknown algorithm."
+
+[[difference]]
+provider = "oo7"
+case = "ServiceTest.test_search_items"
+result = "another answer"
+class = "fault of the other"
+reason = "After a lock, `SearchItems` finds no item. The draft has a second list for the locked ones."
+
+[[difference]]
+provider = "oo7"
+case = "ServiceTest.test_set_alias_is_refused"
+result = "no error"
+class = "fault of Cifra"
+reason = "The draft has `SetAlias`, and Cifra refuses it. Version 1 of the format stores no alias. Backlog: a stored alias with version 2."
+
+[[difference]]
+provider = "oo7"
+case = "ServiceTest.test_the_end_of_a_collection_is_refused"
+result = "no error"
+class = "fault of Cifra"
+reason = "The draft has `Collection.Delete`, and Cifra refuses it. One call of any client would remove each password. Backlog: a deletion that keeps the file and has a way back."
+
+[[difference]]
+provider = "oo7"
+case = "ServiceTest.test_the_session_collection_stays_open"
+result = "another answer"
+class = "choice"
+reason = "This provider locks the collection `session`. In Cifra it stays open, because no password opens it again."
+
+[[difference]]
+provider = "oo7"
+case = "CollectionTest.test_a_locked_collection_refuses_a_change"
+result = "another answer"
+class = "choice"
+reason = "`CreateItem` returns a prompt, which the draft permits. Cifra returns the error `IsLocked`."
+
+[[difference]]
+provider = "oo7"
+case = "CollectionTest.test_replace_keeps_an_item_with_more_attributes"
+result = "error `UnknownObject`"
+class = "choice"
+reason = "The call replaces an item that has the given attributes and more of them. In Cifra, only the same set of attributes is a match, so the other item keeps its secret."
+
+[[difference]]
+provider = "oo7"
+case = "CollectionTest.test_replace_takes_the_item_with_the_same_attributes"
+result = "another answer"
+class = "choice"
+reason = "The new item has another path than the one that it replaces. In Cifra the path stays."
+
+[[difference]]
+provider = "oo7"
+case = "ItemTest.test_a_locked_item_refuses_each_access"
+result = "no error"
+class = "choice"
+reason = "`Delete` returns a prompt, which the draft permits. Cifra returns the error `IsLocked`."
+
+[[difference]]
+provider = "oo7"
+case = "ItemTest.test_delete_removes_only_the_item"
+result = "error `UnknownObject`"
+class = "choice"
+reason = "The draft names the error `NoSuchObject` and gives it to no call. The provider answers the error of D-Bus."
+
+[[difference]]
+provider = "oo7"
+case = "ItemTest.test_properties"
+result = "another answer"
+class = "choice"
+reason = "The provider adds the attribute `xdg:content-type` to the attributes of the client."
+
+[[difference]]
+provider = "oo7"
+case = "SessionTest.test_dh_edges"
+part = "the key 0"
+result = "no error"
+class = "choice"
+reason = "The draft does not ask for a check of the key. With this key, each process that reads the bus knows the shared secret."
+
+[[difference]]
+provider = "oo7"
+case = "SessionTest.test_dh_edges"
+part = "the key 1"
+result = "no error"
+class = "choice"
+reason = "The draft does not ask for a check of the key. With this key, each process that reads the bus knows the shared secret."
+
+[[difference]]
+provider = "oo7"
+case = "SessionTest.test_dh_edges"
+part = "the key p-1"
+result = "no error"
+class = "choice"
+reason = "The draft does not ask for a check of the key. With this key, each process that reads the bus knows the shared secret."
+
+[[difference]]
+provider = "oo7"
+case = "SessionTest.test_dh_edges"
+part = "the key p"
+result = "no error"
+class = "choice"
+reason = "The draft does not ask for a check of the key. With this key, each process that reads the bus knows the shared secret."
+
+[[difference]]
+provider = "oo7"
+case = "SessionTest.test_dh_edges"
+part = "the key p+1"
+result = "no error"
+class = "choice"
+reason = "The draft does not ask for a check of the key. With this key, each process that reads the bus knows the shared secret."
+
+[[difference]]
+provider = "oo7"
+case = "HostileInputTest.test_hostile_input"
+part = "an unknown item"
+result = "error `UnknownObject`"
+class = "choice"
+reason = "The draft names the error `NoSuchObject` and gives it to no call. The provider answers the error of D-Bus."
+
+[[difference]]
+provider = "oo7"
+case = "HostileInputTest.test_hostile_input"
+part = "an unknown collection"
+result = "error `UnknownObject`"
+class = "choice"
+reason = "The draft names the error `NoSuchObject` and gives it to no call. The provider answers the error of D-Bus."
+
+[[difference]]
+provider = "oo7"
+case = "HostileInputTest.test_hostile_input"
+part = "a session of another client"
+result = "no error"
+class = "fault of the other"
+reason = "The draft binds a session to the connection of its client. The provider takes the session from another client."
+
+[[difference]]
+provider = "oo7"
+case = "HostileInputTest.test_hostile_input"
+part = "a short IV"
+result = "no answer"
+class = "fault of the other"
+reason = "The call gets no answer in 5 seconds. A client without a time limit waits for good."
+
+[[difference]]
+provider = "oo7"
+case = "HostileInputTest.test_hostile_input"
+part = "no IV"
+result = "no answer"
+class = "fault of the other"
+reason = "The call gets no answer in 5 seconds. A client without a time limit waits for good."
+
+[[difference]]
+provider = "oo7"
+case = "HostileInputTest.test_hostile_input"
+part = "a cut block"
+result = "error `Error`"
+class = "choice"
+reason = "The provider refuses the secret too. The draft names no error for it."
+
+[[difference]]
+provider = "oo7"
+case = "HostileInputTest.test_hostile_input"
+part = "no block"
+result = "error `Error`"
+class = "choice"
+reason = "The provider refuses the secret too. The draft names no error for it."
+
+[[difference]]
+provider = "oo7"
+case = "HostileInputTest.test_hostile_input"
+part = "a padding fault"
+result = "error `Error`"
+class = "choice"
+reason = "The provider refuses the secret too. The draft names no error for it."
+
+[[difference]]
+provider = "oo7"
+case = "HostileInputTest.test_hostile_input"
+part = "a parameter in a plain session"
+result = "no error"
+class = "choice"
+reason = "The parameter of the algorithm `plain` is empty in the draft. The provider ignores a parameter, and Cifra refuses it."

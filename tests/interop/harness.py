@@ -9,17 +9,18 @@ import hmac
 import os
 import secrets
 import shlex
+import shutil
 import socket
 import subprocess
 import tempfile
 import time
 import unittest
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.padding import PKCS7
@@ -30,7 +31,8 @@ from jeepney.io.blocking import DBusConnection, open_dbus_connection
 DAEMON = shlex.split(os.environ["TEST_DAEMON"])
 SERVICE = "org.freedesktop.secrets"
 ROOT = "/org/freedesktop/secrets"
-LOGIN = f"{ROOT}/collection/login"
+# Another provider can have another path for its default collection.
+LOGIN = os.environ.get("TEST_COLLECTION", f"{ROOT}/collection/login")
 SESSION = f"{ROOT}/collection/session"
 DEFAULT = f"{ROOT}/aliases/default"
 SECRET = "org.freedesktop.Secret"
@@ -42,6 +44,10 @@ NOT_SUPPORTED = "org.freedesktop.DBus.Error.NotSupported"
 LIMITS_EXCEEDED = "org.freedesktop.DBus.Error.LimitsExceeded"
 STORAGE = "org.freedesktop.DBus.Error.IOError"
 DH = "dh-ietf1024-sha256-aes128-cbc-pkcs7"
+
+# The attribute of a marked case, with the reason.
+ONLY_CIFRA = "only_cifra"
+TestCase = TypeVar("TestCase", bound=Callable[..., object])
 
 # The Second Oakley Group of RFC 2409, section 6.2.
 PRIME = int(
@@ -119,6 +125,17 @@ def session_key(shared: int) -> bytes:
     extracted = hmac.digest(bytes(32), shared.to_bytes(128, "big"), hashlib.sha256)
 
     return hmac.digest(extracted, b"\x01", hashlib.sha256)[:16]
+
+
+def only_cifra(reason: str) -> Callable[[TestCase], TestCase]:
+    """Mark a class or a case that says nothing about another provider."""
+
+    def mark(case: TestCase) -> TestCase:
+        setattr(case, ONLY_CIFRA, reason)
+
+        return case
+
+    return mark
 
 
 class Client:
@@ -269,7 +286,11 @@ class DaemonTest(unittest.TestCase):
             "XDG_RUNTIME_DIR": str(runtime),
             "XDG_DATA_HOME": str(self.home / "data"),
             "DBUS_SESSION_BUS_ADDRESS": self.launch_bus(runtime / self.socket),
+            # oo7 takes /run/user for this socket, and not `XDG_RUNTIME_DIR`.
+            "OO7_PAM_SOCKET": str(runtime / "pam.sock"),
         }
+        if data := os.environ.get("TEST_DATA"):
+            shutil.copytree(data, self.home / "data")
 
     def launch_bus(self, socket: Path) -> str:
         """Start a bus on `socket`, and return its address."""

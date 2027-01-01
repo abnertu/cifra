@@ -66,6 +66,20 @@
         '')
       ];
 
+      # The other providers of the differential run.
+      peers =
+        pkgs:
+        builtins.toJSON {
+          gnome-keyring = {
+            inherit (pkgs.gnome-keyring) version;
+            command = "${pkgs.gnome-keyring}/bin/gnome-keyring-daemon --foreground --components=secrets --unlock";
+          };
+          oo7 = {
+            inherit (pkgs.oo7-server) version;
+            command = "${pkgs.oo7-server}/libexec/oo7-daemon --login";
+          };
+        };
+
       # The tests of the daemon and the kill loop. A change to a document then runs none of them.
       testSource =
         let
@@ -80,6 +94,20 @@
             ./tests/interop
             ./tests/soak
             ./tests/vectors
+          ];
+        };
+
+      # The differential run also compares its document. Another document starts none.
+      conformanceSource =
+        let
+          inherit (nixpkgs.lib) fileset;
+        in
+        fileset.toSource {
+          root = ./.;
+          fileset = fileset.unions [
+            ./docs/conformance.md
+            ./scripts/conformance.py
+            ./tests/interop
           ];
         };
 
@@ -307,6 +335,20 @@
 
           clients = interop "clients";
           conformance = interop "conformance";
+
+          # docs/conformance.md has each result of this daemon and of the other providers.
+          differential =
+            pkgs.runCommand "cifra-differential"
+              {
+                nativeBuildInputs = interopTools pkgs;
+                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
+                TEST_PEERS = peers pkgs;
+              }
+              ''
+                timeout 900 python -B ${conformanceSource}/scripts/conformance.py compare --check
+                touch "$out"
+              '';
+
           # The race needs a second core, and the builders of Nix have it.
           first-call = durableTest "first-call" "python -B ${testSource}/tests/interop/test_first_call.py --verbose";
 
@@ -405,7 +447,7 @@
           source-format = sourceCheck "source-format" "A file is not formatted. Run `just fmt`." ''
             cargo fmt --all --check
             ruff format --no-cache --check .
-            python scripts/blank-lines.py docs/learn/examples scripts/arch_pin.py scripts/gates.py scripts/lab.py scripts/reference.py scripts/soak.py scripts/soak_live.py tests
+            python scripts/blank-lines.py docs/learn/examples scripts/arch_pin.py scripts/conformance.py scripts/gates.py scripts/lab.py scripts/reference.py scripts/soak.py scripts/soak_live.py tests
             nixfmt --check flake.nix nix/*.nix
             rumdl fmt --no-cache --check .
             yamlfmt -lint .github .yamlfmt .yamllint.yml
@@ -439,6 +481,7 @@
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           buildInputs = [ pkgs.libsodium ];
+          TEST_PEERS = peers pkgs;
           packages =
             interopTools pkgs
             ++ sourceTools pkgs

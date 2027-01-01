@@ -25,6 +25,7 @@ from harness import (
     SESSION,
     DaemonTest,
     Session,
+    only_cifra,
 )
 from jeepney import MatchRule
 from jeepney.bus_messages import message_bus
@@ -38,6 +39,9 @@ GONE = (
     "org.freedesktop.DBus.Error.UnknownObject",
     "org.freedesktop.DBus.Error.UnknownMethod",
 )
+
+# Why no other provider runs a case.
+WAITS = "Another provider asks its own dialog here, so its answer depends on the time."
 
 
 class ServiceTest(DaemonTest):
@@ -121,11 +125,13 @@ class ServiceTest(DaemonTest):
         self.assertEqual(self.client.service("ReadAlias", "s", "default"), (LOGIN,))
         self.assertEqual(self.client.service("ReadAlias", "s", "nobody"), ("/",))
 
+    @only_cifra(WAITS)
     def test_create_collection_returns_the_one_with_the_alias(self) -> None:
         answer = self.client.service("CreateCollection", "a{sv}s", {}, "default")
 
         self.assertEqual(answer, (LOGIN, "/"))
 
+    @only_cifra(WAITS)
     def test_create_collection_sets_the_label_of_the_one_with_the_alias(self) -> None:
         label = {f"{SECRET}.Collection.Label": ("s", "renamed")}
 
@@ -133,14 +139,20 @@ class ServiceTest(DaemonTest):
 
         self.assertEqual(self.client.get(LOGIN, "Collection", "Label"), ("s", "renamed"))
 
-    def test_deferred_members(self) -> None:
+    @only_cifra(
+        "Fault of Cifra: the draft has new collections, and Cifra refuses them. Backlog: new "
+        f"collections with one lock for all. {WAITS}"
+    )
+    def test_a_new_collection_is_refused(self) -> None:
         label = {f"{SECRET}.Collection.Label": ("s", "new")}
         with self.refused(NOT_SUPPORTED):
             self.client.service("CreateCollection", "a{sv}s", label, "")
 
+    def test_set_alias_is_refused(self) -> None:
         with self.refused(NOT_SUPPORTED):
             self.client.service("SetAlias", "so", "default", SESSION)
 
+    def test_the_end_of_a_collection_is_refused(self) -> None:
         with self.refused(NOT_SUPPORTED):
             self.client.collection(LOGIN, "Delete")
 
@@ -234,6 +246,7 @@ class CollectionTest(DaemonTest):
             self.assertEqual(self.client.next_signal(deleted), (LOGIN, (item,)))
 
 
+@only_cifra("The draft names no limits. These are the ones of our store.")
 class LimitsTest(DaemonTest):
     """The limits of the store, which hold for a collection in memory too."""
 
@@ -351,6 +364,7 @@ class SessionTest(DaemonTest):
 
         self.assertEqual(self.client.read(self.client.open_session(), item), b"synthetic")
 
+    @only_cifra("The draft names no limit of the sessions.")
     def test_a_client_has_a_limit_of_sessions(self) -> None:
         # A script with `secretstorage` opens one session for each item that it reads.
         sessions = [self.client.open_session() for _ in range(4096)]
@@ -372,8 +386,14 @@ class SessionTest(DaemonTest):
         self.assertEqual(self.client.read(plain, item), value)
 
     def test_dh_edges(self) -> None:
-        for public in (0, 1, PRIME - 1, PRIME, PRIME + 1):
-            with self.subTest(public=public), self.refused(INVALID_ARGS):
+        for name, public in (
+            ("the key 0", 0),
+            ("the key 1", 1),
+            ("the key p-1", PRIME - 1),
+            ("the key p", PRIME),
+            ("the key p+1", PRIME + 1),
+        ):
+            with self.subTest(name), self.refused(INVALID_ARGS):
                 key = public.to_bytes(129, "big").lstrip(b"\x00")
                 self.client.service("OpenSession", "sv", DH, ("ay", key))
 
@@ -388,6 +408,7 @@ class SessionTest(DaemonTest):
         self.assertEqual(self.client.read(session, item), b"synthetic")
 
 
+@only_cifra(WAITS)
 class PromptTest(DaemonTest):
     """Chapter 9: a prompt waits for an unlock, which this keyring has not. `Dismiss` ends it."""
 
@@ -476,6 +497,7 @@ class HostileInputTest(DaemonTest):
         self.assertNotIn(stored, self.log.read_bytes())
 
 
+@only_cifra("The draft names no exit status.")
 class NameTakenTest(DaemonTest):
     """The daemon leaves a bus alone that has another provider."""
 
@@ -504,6 +526,7 @@ class NameTakenTest(DaemonTest):
         self.assertEqual(result.returncode, 3)
 
 
+@only_cifra("The guard of ADR 0008 is ours.")
 class LoginBusTest(DaemonTest):
     """Until the gates of ADR 0008 pass, the default build refuses a login session."""
 

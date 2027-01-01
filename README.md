@@ -90,7 +90,7 @@ Use synthetic secrets only.
 
 `cifra lock` locks the keyring. A new start of the daemon also begins locked. `cifra recover` brings an older generation back. `cifrad --ephemeral` keeps each item in memory only, and needs no store.
 
-The [reference](docs/reference/) lists each option and each member of the D-Bus interfaces.
+The [reference](docs/reference/) lists each option and each member of the D-Bus interfaces. [Conformance](docs/conformance.md) lists each difference from gnome-keyring and oo7.
 
 The private bus starts no other program, so these commands cannot reach your keyring. The checks also run Git, Python `secretstorage` and `busctl` against the daemon. [Durability](docs/durability.md) says what survives a crash, and what does not. [The clients](docs/clients.md) says what each program does while the keyring is locked.
 

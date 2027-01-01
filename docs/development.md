@@ -10,6 +10,7 @@
 - `just lab` opens a shell for the exercises of [`docs/learn/`](learn/). `just lab --check` runs each exercise.
 - `just fuzz TARGET` runs one target of `fuzz/fuzz_targets/` until a finding. `just check` runs each target for 60 seconds.
 - `just docs` generates `docs/reference/` from the daemon.
+- `just conformance` runs the conformance cases against Cifra, gnome-keyring and oo7, and writes [`docs/conformance.md`](conformance.md). A new difference needs an entry in `tests/interop/differences.toml`.
 - `just fmt` formats each file. Run it in `nix develop`, or run `nix fmt`.
 
 ## The kill loop

@@ -11,7 +11,7 @@ check:
 # Format each file and apply the safe lint fixes. Run it in `nix develop`, or run `nix fmt`.
 fmt:
     cargo fmt --all
-    python3 scripts/blank-lines.py --fix docs/learn/examples scripts/arch_pin.py scripts/gates.py scripts/lab.py scripts/reference.py scripts/soak.py scripts/soak_live.py tests
+    python3 scripts/blank-lines.py --fix docs/learn/examples scripts/arch_pin.py scripts/conformance.py scripts/gates.py scripts/lab.py scripts/reference.py scripts/soak.py scripts/soak_live.py tests
     ruff check --fix --exit-zero .
     ruff format .
     nixfmt flake.nix nix/*.nix
@@ -25,6 +25,11 @@ fmt:
 docs *options:
     cargo build
     TEST_DAEMON="{{ justfile_directory() }}/target/debug/cifrad --ephemeral" python3 -B scripts/reference.py {{ options }}
+
+# Compare a debug build with gnome-keyring and oo7, and write docs/conformance.md. Run it in `nix develop`.
+conformance *options:
+    cargo build
+    TEST_DAEMON="{{ justfile_directory() }}/target/debug/cifrad --ephemeral" python3 -B scripts/conformance.py compare {{ options }}
 
 # Open a shell with the daemon on a private bus, for the exercises in docs/learn/. `just lab --check` runs each exercise. Run it in `nix develop`.
 lab *options:
