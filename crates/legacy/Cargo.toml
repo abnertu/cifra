@@ -1,0 +1,15 @@
+[package]
+name = "cifra-legacy"
+description = "The reader of the keyring file of gnome-keyring"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cifra-crypto.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

@@ -129,6 +129,10 @@ dependencies = [
 name = "cifra-crypto"
 version = "0.0.0"
 dependencies = [
+ "aes",
+ "cbc",
+ "md-5",
+ "sha2",
  "zeroize",
 ]
 
@@ -138,11 +142,20 @@ version = "0.0.0"
 dependencies = [
  "cifra-control",
  "cifra-crypto",
+ "cifra-legacy",
  "cifra-service",
  "cifra-store",
  "cifra-transport",
  "libfuzzer-sys",
  "zbus",
+]
+
+[[package]]
+name = "cifra-legacy"
+version = "0.0.0"
+dependencies = [
+ "cifra-crypto",
+ "zeroize",
 ]
 
 [[package]]
@@ -482,6 +495,16 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
+name = "md-5"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
+dependencies = [
+ "cfg-if",
+ "digest",
+]
 
 [[package]]
 name = "memchr"

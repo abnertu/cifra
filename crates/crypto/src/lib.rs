@@ -1,7 +1,8 @@
 //! The cryptography of the store, over libsodium, and the types that hold a secret in memory.
 //!
-//! libsodium does each computation. This crate gives it the lengths, keeps the keys in guarded
-//! memory and keeps the kinds of keys apart. It is the only crate with `unsafe` code.
+//! libsodium does each computation for the files of the store. This crate gives it the lengths,
+//! keeps the keys in guarded memory and keeps the kinds of keys apart. One more function opens the
+//! keyring file of gnome-keyring. It is the only crate with `unsafe` code.
 
 #![warn(clippy::arithmetic_side_effects)]
 
@@ -9,6 +10,7 @@ mod cost;
 #[allow(unsafe_code)] // The guarded memory of libsodium has raw pointers.
 mod guarded;
 mod keys;
+mod old;
 mod secret;
 #[allow(unsafe_code)] // The calls of libsodium.
 mod sodium;
@@ -20,6 +22,7 @@ use std::fmt;
 pub use cost::Cost;
 pub use guarded::{Guarded, memory_locked};
 pub use keys::{Kek, MacKey, MasterKey, SealKey, Sealed};
+pub use old::open_old_keyring;
 pub use secret::SecretBytes;
 pub use sodium::{init, random};
 

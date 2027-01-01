@@ -274,7 +274,8 @@
           });
 
           # Each fuzz target for a short time, all at once. A runner of GitHub has four cores for the
-          # five targets. The gates of ADR 0008 ask for a long run.
+          # six targets. The gates of ADR 0008 ask for a long run. The limit of 2 GiB finds a length of
+          # an input that reserves memory.
           fuzz-smoke = cifra.overrideAttrs (old: {
             pname = "cifra-fuzz-smoke";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-fuzz ];
@@ -286,6 +287,7 @@
               # The runs start at the same time, so no run may wait for a build.
               cargo fuzz build --sanitizer none
               declare -A runs
+              ulimit -v 2097152
               for target in $targets; do
                 cargo fuzz run --sanitizer none "$target" -- -max_total_time=60 -seed=1 \
                   > "$target.log" 2>&1 &

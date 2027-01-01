@@ -14,6 +14,7 @@ cargo-fuzz = true
 libfuzzer-sys.workspace = true
 cifra-control.workspace = true
 cifra-crypto.workspace = true
+cifra-legacy.workspace = true
 cifra-service.workspace = true
 cifra-store.workspace = true
 cifra-transport.workspace = true
@@ -36,6 +37,13 @@ bench = false
 [[bin]]
 name = "key_file"
 path = "fuzz_targets/key_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "old_keyring"
+path = "fuzz_targets/old_keyring.rs"
 test = false
 doc = false
 bench = false

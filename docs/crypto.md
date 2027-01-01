@@ -1,6 +1,6 @@
 # Cryptography
 
-Cifra computes no primitive of its own. This table names the library behind each one.
+Cifra computes no primitive of its own. One key derivation is its own loop over SHA-256, for the old keyring file. This table names the library behind each one.
 
 | Primitive | Use | Library | Audit |
 | --- | --- | --- | --- |
@@ -11,11 +11,13 @@ Cifra computes no primitive of its own. This table names the library behind each
 | Padding of ISO/IEC 7816-4 | The length of a sealed part | libsodium of the system | [Of libsodium](#libsodium) |
 | Diffie-Hellman, 1024 bits | The session key | `crypto-bigint` | The README names one. It says that the code "has diverged significantly" since. |
 | HKDF | The session key | `hkdf` | The README names none |
-| SHA-256 | The session key | `sha2` | The README names none |
-| AES-128 | The transfer of a secret | `aes` | The README names one of NCC Group |
-| CBC and PKCS#7 | The transfer of a secret | `cbc` | The README names none |
+| SHA-256 | The session key, the key of an old keyring file | `sha2` | The README names none |
+| AES-128 | The transfer of a secret, an old keyring file | `aes` | The README names one of NCC Group |
+| CBC and PKCS#7 | The transfer of a secret, an old keyring file | `cbc` | The README names none |
+| MD5 | The check of an old keyring file | `md-5` | The README names none |
 
-- [The store format](format.md) defines the use of the first five. [ADR 0003](adr/0003-transport.md) covers the other ones, which protect no secret on the disk.
+- [The store format](format.md) defines the use of the first five. [ADR 0003](adr/0003-transport.md) covers the session key and the transfer, which protect no secret on the disk.
+- [ADR 0019](adr/0019-open-the-old-keyring-file.md) covers the old keyring file of gnome-keyring. Cifra only reads it.
 - `Cargo.lock` holds the version of each Rust library. The distribution chooses the version of libsodium. The checks use the one that `flake.lock` pins.
 
 ## libsodium

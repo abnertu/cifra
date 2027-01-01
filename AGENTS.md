@@ -16,7 +16,7 @@ Cifra is a Secret Service provider in Rust. It is not ready for real secrets.
 ## Code
 
 - Keep `unsafe` in the crate `crypto`. Each other crate forbids it.
-- Use a primitive of a library. Never write a cipher, a mode or a key derivation. A fault there shows in no test.
+- Use a primitive of a library. Never write a cipher, a mode or a key derivation. A fault there shows in no test. The one exception is the key derivation of the old keyring file ([ADR 0019](docs/adr/0019-open-the-old-keyring-file.md)).
 - Declare a libsodium function only in `crates/crypto/src/sys.rs`, with its C prototype beside it. No compiler compares the two, so a reviewer must.
 - Send each change of the keyring to the owner task. zbus runs calls as tasks, so two direct writes can interleave.
 - Reach the data directory only through `Vfs`. A direct call is a write that no crash test sees. The one exception is `make_directory`: it runs before the directory exists, and touches no file of a store.
