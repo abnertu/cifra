@@ -34,14 +34,17 @@ This document states what the finished daemon protects and what it does not. It 
 - The D-Bus library of the daemon copies each message into buffers of its own, and does not overwrite them after use. In a `plain` session, such a buffer holds a secret in clear text. These buffers can reach swap, but not in `cifra.service`, which has none. They stay out of core dumps, as the whole memory of the daemon does.
 - The code of the encrypted session wipes each block with a secret before it frees the block, and a test searches the freed blocks. The test does not look at the stack or at registers. It also does not look for the session key and the private exponent. The library `hkdf` does not wipe its state.
 - `pam_exec` and the programs of PAM hold the password of the login in memory that Cifra does not control.
-- The key derivation needs 64 to 1024 MiB, which exceed the usual memory lock limit. Outside of `cifra.service`, its memory can reach swap while it runs, and its last block gives the key of a slot. That holds for `cifra verify` too. Encrypt the swap.
+- The key derivation needs 64 to 1024 MiB, which exceed the usual memory lock limit. Outside of `cifra.service`, its memory can reach swap while it runs, and its last block gives the key of a slot. That holds for `init`, `import`, `export`, `verify`, `recover` and `change-password` of `cifra` too. Encrypt the swap.
 - A password change removes the old key slot from the store and not from the disk. The slot can stay in an older copy of the key file and in free blocks.
 - A crash or a failed write during a password change can leave the old key slot in `keys.copy`. The next unlock of the screen or `cifra verify --repair` removes it. When `keys` is lost before that, only the old password opens the store ([Durability](durability.md#why-each-crash-point-is-safe)).
 - The daemon can put back a lost `keys.copy` beside a `keys` that another program replaced. The copy then opens with the password of the last unlock, also when the new `keys` does not.
 - A removed item, and the old value of a changed one, stay in the older files of the collection, also in `.refused.<n>`. The password opens them.
 - After `cifra import`, the old keyring file still has each secret. Its password is the first one of the store, and its key derivation is weaker than that of Cifra ([ADR 0019](adr/0019-open-the-old-keyring-file.md)).
 - A password that a program stores after the switch is only in Cifra until an export. Today `cifra export` accepts only gnome-keyring as its target. A lost store without a backup loses those passwords.
+- `cifra import` holds the decrypted old file and each secret of it in its memory, also with `--dry-run` or `--verify`. This memory can reach swap.
+- `cifra verify` and `cifra recover` open the secrets of each file that they check, one at a time. This memory can reach swap.
 - `cifra export` holds each secret of the store and of the target in its memory. Its D-Bus library copies each message into buffers that it does not overwrite. The session encryption hides the secret in them, and not the labels and the attributes. This memory can reach swap.
+- A [scope without swap](move-passwords.md) keeps the memory of these commands out of swap. The image of a hibernation can still hold it.
 - `cifra export` cannot prove that its target is gnome-keyring. A program of the same user can own both names and take each secret.
 - Until the gates pass, `cifra import` refuses the files in `.local/share/keyrings` and `.gnome2/keyrings` of the home in the password database. It does not know a keyring at another place, such as another `$XDG_DATA_HOME` or a copy.
 - `cifra import` cannot tell a file that was changed in its open part. Nothing authenticates the IDs and the types there.

@@ -6,6 +6,8 @@
 
 Both commands print counts and IDs of items. They print no label, attribute or secret.
 
+Both hold each secret in memory that the system can write to swap. So this page starts them with `systemd-run`, in a scope that gets no swap. The scope needs the user manager of systemd. A secret or a key of `cifra verify`, `cifra recover` and `cifra change-password` can reach swap too ([Threat model](threat-model.md#known-exposures-of-the-design)). Start them in the same way when your swap has no encryption.
+
 ## Bring passwords in
 
 Import before the first unlock with Cifra. That unlock makes an empty store, and the import refuses a store that exists.
@@ -14,14 +16,14 @@ Import before the first unlock with Cifra. That unlock makes an empty store, and
 2. Import the file, and type its password:
 
    ```bash
-   cifra import ~/.local/share/keyrings/login.keyring
+   systemd-run --user --scope -p MemorySwapMax=0 cifra import ~/.local/share/keyrings/login.keyring
    ```
 
    With `--dry-run`, the command writes nothing and prints the counts.
 3. After the first unlock with Cifra, compare the file with the store:
 
    ```bash
-   cifra import --verify ~/.local/share/keyrings/login.keyring
+   systemd-run --user --scope -p MemorySwapMax=0 cifra import --verify ~/.local/share/keyrings/login.keyring
    ```
 
 4. Start the applications when this shows `different: 0` and `missing: 0`.
@@ -50,10 +52,10 @@ The export reads the files of the store itself and needs no daemon of Cifra.
 2. Export, and type the password that opens Cifra:
 
    ```bash
-   cifra export --to-service
+   systemd-run --user --scope -p MemorySwapMax=0 cifra export --to-service
    ```
 
-3. Run the same command again. It must show `updated: 0` and `added: 0`.
+3. Run the whole command of step 2 again. It must show `updated: 0` and `added: 0`.
 
 - The export deletes nothing in gnome-keyring, and a newer secret there stays. [ADR 0020](adr/0020-export-into-gnome-keyring.md) has the rules.
 - The times and the content types do not go over.
