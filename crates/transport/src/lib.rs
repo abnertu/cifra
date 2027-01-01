@@ -124,17 +124,17 @@ impl Transport {
     ///
     /// `Error::Invalid` for parameters or a value that the algorithm does not make.
     pub fn open(&self, parameters: &[u8], value: Vec<u8>) -> Result<SecretBytes, Error> {
+        // A fault then leaves no secret in freed memory. The cipher works in this buffer too.
+        let mut buffer = Zeroizing::new(value);
         let Self::Dh(SessionKey(key)) = self else {
             return if parameters.is_empty() {
-                Ok(SecretBytes::new(value))
+                Ok(SecretBytes::new(std::mem::take(&mut buffer)))
             } else {
                 Err(Error::Invalid)
             };
         };
 
         let iv: &[u8; BLOCK] = parameters.try_into().map_err(|_| Error::Invalid)?;
-        // The cipher works in this buffer, so a fault leaves no decrypted copy.
-        let mut buffer = Zeroizing::new(value);
         let length = cbc::Decryptor::<Aes128>::new((&**key).into(), iv.into())
             .decrypt_padded::<Pkcs7>(&mut buffer)
             .map_err(|_| Error::Invalid)?

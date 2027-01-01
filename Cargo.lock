@@ -138,6 +138,7 @@ version = "0.0.0"
 dependencies = [
  "aes",
  "cbc",
+ "cifra-transport",
  "md-5",
  "sha2",
  "zeroize",

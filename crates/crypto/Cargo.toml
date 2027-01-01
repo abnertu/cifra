@@ -14,5 +14,9 @@ md-5.workspace = true
 sha2.workspace = true
 zeroize.workspace = true
 
+[dev-dependencies]
+# For the test of the freed memory. Cargo permits this circle for tests.
+cifra-transport.workspace = true
+
 [lints]
 workspace = true
