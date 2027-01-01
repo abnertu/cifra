@@ -78,6 +78,8 @@ Gate 3 of [ADR 0008](adr/0008-gates-for-real-secrets.md) needs `scripts/soak_liv
 - The root of the unit is empty but for the paths in `nix/sandbox.nix` and its own directory, `~/.local/state/cifra-soak`. The bus of the session is not in it.
 - The program does not start with another network interface than `lo`.
 - `ExecStopPost` writes the marker when the system ended the program. After a lost power, or a stop that took too long, nothing writes one, and the run goes on.
+- A heavy build beside the soak makes it slower, and no evidence is lost. On one core with six busy loops, about 30 kills aimed at a write or a password change all came after the answer. The counts `killed_writes` and `killed_changes` then stand still. Without that load, 16 of 16 kills came inside.
+- Do not give the daemon a lower priority for this. It then gets no time, and the change never ends.
 - `cifra-soak report --root ~/.local/state/cifra-soak` prints the counts. With `--json`, it prints the form for `scripts/gates.py`.
 - Build the package from a commit. A run of changes that are not committed never counts.
 
