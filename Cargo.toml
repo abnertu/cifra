@@ -33,7 +33,7 @@ rustix = { version = "1.1.7", features = ["process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 sha2 = { version = "0.11.3", features = ["zeroize"] }
 tokio = { version = "1.55.1", features = ["macros", "rt", "signal", "sync", "time"] }
-zbus = { version = "6.11.1", default-features = false, features = ["proxy", "service", "tokio"] }
+zbus = { version = "6.12.0", default-features = false, features = ["proxy", "service", "tokio"] }
 zeroize = "1.9.2"
 
 [workspace.lints.rust]
