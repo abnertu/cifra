@@ -184,6 +184,7 @@
               soak
               ;
           })
+          client-check
           lock-control
           lock-check
           ;

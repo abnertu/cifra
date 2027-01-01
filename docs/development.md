@@ -93,6 +93,15 @@ The workflow `Check the Lock Screen` runs both. Gate 4 of [ADR 0008](adr/0008-ga
 2. Never run one of them a second time. That starts the row again.
 3. Run `python3 scripts/gates.py --commit COMMIT --soak REPORT`. It prints both counts, and each fault with its class.
 
+## The real clients
+
+`nix build .#client-check` runs the real clients in a machine with Hyprland and hyprlock. Each client stores a secret, the machine restarts, the clients start, and the script types the password. [The clients](clients.md) has the results.
+
+- It is a script for recorded runs and no check. It takes about 15 minutes and 5 GB of memory.
+- The lines with `RESULT` in the log have the result of each client, and the number of calls of each member. `result/` has pictures of the screen.
+- It fails when a client has no secret, or calls a member that Cifra refuses.
+- It clicks in no window.
+
 ## CI
 
 The workflow `Validate` runs the flake checks and `just arch-login` for `x86_64-linux`. No runner checks `aarch64-linux`.

@@ -250,4 +250,14 @@ in
       security.pam.services.hyprlock.text = "auth requisite pam_unix.so\n${pam.lock}";
     }
   ];
+
+  # The real clients over a restart of the machine. It is a script for recorded runs, and no check.
+  client-check = test "client-check" "import clients; clients.run(vm)" [
+    machine
+    desktop
+    ./clients.nix
+    {
+      security.pam.services.hyprlock.text = "auth requisite pam_unix.so\n${pam.lock}";
+    }
+  ];
 }
