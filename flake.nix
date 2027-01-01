@@ -153,7 +153,7 @@
           '';
           meta.mainProgram = "cifrad";
         };
-        default = guarded;
+        default = fixture;
 
         # The programs without the guard, with their units and the PAM files. ADR 0008 says where they may run.
         fixture = import ./nix/fixture.nix { inherit pkgs guarded; };

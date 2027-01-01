@@ -77,7 +77,7 @@ The daemon gives a secret to each program that can call it. The chapter [What's 
 
 A check of the calling program would not help much. Programs of one user can start each other, change the files of each other and often read the memory of each other.
 
-The lock is the real limit. A locked collection gives no secret to anyone. The [threat model](../threat-model.md) lists what the finished daemon protects.
+The lock is the real limit. A locked collection gives no secret to anyone. The [threat model](../threat-model.md) lists what the daemon protects.
 
 ## The choice in the code
 

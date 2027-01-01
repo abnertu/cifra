@@ -55,4 +55,4 @@ A NixOS machine and an Arch Linux container showed that the daemon can write, li
 - A login on a terminal, by SSH or in a greeter does not open the keyring.
 - `Type=exec` reports a start as good before the daemon owns its name. `cifra status` has the real state.
 - `passwd` on Arch Linux does not follow a later change of `system-auth`.
-- The units and the PAM files are only in the package `fixture`, until the gates of [ADR 0008](0008-gates-for-real-secrets.md) pass.
+- The package `default` has the units and the PAM files. The package `guarded` has neither, because its daemon refuses a login session.

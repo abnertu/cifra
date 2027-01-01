@@ -1,6 +1,6 @@
 # Threat model
 
-This document states what the finished daemon protects and what it does not. It holds no real secret before [the gates](adr/0008-gates-for-real-secrets.md) pass.
+This document states what the daemon protects and what it does not.
 
 ## Protected
 
@@ -46,7 +46,6 @@ This document states what the finished daemon protects and what it does not. It 
 - `cifra export` holds each secret of the store and of the target in its memory. Its D-Bus library copies each message into buffers that it does not overwrite. The session encryption hides the secret in them, and not the labels and the attributes. This memory can reach swap.
 - A [scope without swap](move-passwords.md) keeps the memory of these commands out of swap. Without one, each of them and `init` and `change-password` warn when the system has swap. They cannot tell whether that swap is encrypted. The image of a hibernation can still hold it.
 - `cifra export` cannot prove that its target is gnome-keyring. A program of the same user can own both names and take each secret.
-- Until the gates pass, `cifra import` refuses the files in `.local/share/keyrings` and `.gnome2/keyrings` of the home in the password database. It does not know a keyring at another place, such as another `$XDG_DATA_HOME` or a copy.
 - `cifra import` cannot tell a file that was changed in its open part. Nothing authenticates the IDs and the types there.
 - Two items with an equal attribute have an equal hash in the file.
 - Nothing authenticates the view of a locked collection. The unlock finds a changed file.

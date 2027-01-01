@@ -2,7 +2,7 @@
 
 `cifra import` reads the keyring file of gnome-keyring. `cifra export` writes the passwords of Cifra into a running gnome-keyring, for a move to another keyring.
 
-**Do not use this page with real passwords yet.** Until the gates of [ADR 0008](adr/0008-gates-for-real-secrets.md) pass, `cifra` refuses your keyring files and the bus of your session, with status 4.
+Use the programs of the package for this page. Those of `cargo build` refuse your keyring files and the bus of your session, with status 4.
 
 Both commands print counts and IDs of items. They print no label, attribute or secret.
 

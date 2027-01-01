@@ -29,6 +29,7 @@ The first version of this ADR asked for 4 weeks and 28 nights. On 2026-12-31, th
 - An update of the system, the kernel or a client while the store is in use.
 - Many suspends, restarts and days with a switched-off machine.
 - A fault that comes less often than about once in 2 days.
+- A fault that only the build without the guard has. The soak ran the package `guarded`. The code of the two differs in three conditions: the bus of `cifrad`, the bus of `cifra export`, and the keyring files of `cifra import`. Of the checks, only those of the login, of the lock screen and of the clients use the build without the guard.
 - A fault of another system state. The 28 runs of gate 4 use one commit, so they share one state of the system.
 
 A new try is cheap now, so an occasional fault can pass at a later one. The recorded result therefore counts each restart with its cause. Two failures by Cifra stop the switch.
@@ -44,7 +45,8 @@ Until 2027-01-01, a return to gnome-keyring was a condition of the switch. On th
 
 ## Consequences
 
-- The system checks need the login bus of their machine. They use a separate build with the cargo feature `fixture`, which has no guard.
-- Until each gate passes, the build without the guard runs only on test machines. Then it becomes the release, and the package `guarded` stays for the soak and the checks.
+- The system checks need the login bus of their machine. They use the build with the cargo feature `fixture`, which has no guard.
+- Until each gate passed, the build without the guard ran only on test machines. From version 0.1.0 on, it is the package `default` and may run in a login session.
+- The package `guarded` stays for the soak and the checks. `cargo build` has the guard too.
 - Both reviews of gate 5 can come from one model family. A fault that this family does not see can then pass both.
 - An agent review is no independent audit. The README says so.

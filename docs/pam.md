@@ -2,7 +2,7 @@
 
 With two PAM lines, the password of the lock screen opens the keyring, and `passwd` gives the keyring the new password. Two user units start the daemon. This document has the place of each line, the NixOS settings and the limits.
 
-Only the package `fixture` has the units and the PAM files, and only test machines install it. The default package has neither until the gates of [ADR 0008](adr/0008-gates-for-real-secrets.md) pass.
+The package that `nix build` makes has the units and the PAM files. `cargo build` makes neither.
 
 ## The lines
 
