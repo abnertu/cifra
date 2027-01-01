@@ -10,6 +10,7 @@ These chapters explain the subject of the daemon to a programmer who is new to D
 6. [PAM, the lock screen and where a password lives](06-pam-and-the-password.md)
 7. [Where secrets leak: memory, swap, core dumps and logs](07-where-secrets-leak.md)
 8. [What clients really do with the Secret Service](08-what-clients-do.md)
+9. [Reading the gnome-keyring file, and moving to another keyring](09-moving-to-another-keyring.md)
 
 ## Run the exercises
 
