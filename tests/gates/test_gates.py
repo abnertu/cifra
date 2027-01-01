@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -58,7 +57,7 @@ class Gates(unittest.TestCase):
         for name in (*FILES, "README.md"):
             self.write(name, "first")
 
-        shutil.copy(SCRIPT, self.repository / "scripts" / "gates.py")
+        self.write("scripts/gates.py", SCRIPT.read_text())
         self.git("init", "--quiet")
         self.counted = self.commit()
         self.steps: dict[int, dict[str, str]] = {}
@@ -289,6 +288,15 @@ class Gates(unittest.TestCase):
 
         options = self.later(lambda: self.write("README.md", "second"))
         self.assertEqual(self.gates(*options)[0], 0)
+
+    def test_a_change_of_a_limit_needs_a_new_count(self) -> None:
+        name = "scripts/gates.py"
+        program = (self.repository / name).read_text()
+        options = self.later(lambda: self.write(name, f"{program}\n# Another limit.\n"))
+        status, output = self.gates(*options)
+        self.assertEqual(status, 1, output)
+        # Gate 3 and gate 4.
+        self.assertEqual(output.count(f"missing: {name} differs"), 2, output)
 
     def test_the_commit_that_lifts_the_guard(self) -> None:
         options = self.later(lambda: self.write("flake.nix", "second"))

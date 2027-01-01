@@ -29,12 +29,19 @@ PARTS = (
 
 # What decides over the programs, their units and their PAM files.
 INPUTS = ("Cargo.lock", "Cargo.toml", "crates", "flake.lock", "flake.nix", "nix")
-SOAK_INPUTS = (*INPUTS, "scripts/soak.py", "scripts/soak_live.py", "tests/interop")
+SOAK_INPUTS = (
+    *INPUTS,
+    "scripts/gates.py",
+    "scripts/soak.py",
+    "scripts/soak_live.py",
+    "tests/interop",
+)
 LOCK_INPUTS = (
     *INPUTS,
     f".github/workflows/{WORKFLOW}",
     "checks/arch.json",
     "scripts/arch_pin.py",
+    "scripts/gates.py",
     "tests/login",
 )
 
