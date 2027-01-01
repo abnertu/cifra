@@ -39,7 +39,7 @@ The build puts `cifrad` and `cifra` into `result/bin` and installs nothing. With
 
 ## Usage
 
-Use synthetic secrets only.
+Use synthetic secrets only: values that you make up for the test.
 
 1. Open a shell with the client programs, and in it a shell with a private bus:
 

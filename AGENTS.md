@@ -2,14 +2,21 @@
 
 Cifra is a Secret Service provider in Rust. It is not ready for real secrets.
 
+## Scope
+
+- Build only the parts that the user named. A part is a command, an option, a package, a tool or a guide.
+- Write each part that a review finding or your own idea asks for as a question to the user. Do not build it. A project otherwise grows beyond its purpose.
+
 ## Secrets
 
 - Never read or print a real password, key, stored item, item label or attribute.
 - Keep them out of Git, command arguments, logs and error messages.
-- Use synthetic values in tests and fixtures.
+- Use fake values in tests and fixtures.
 - Never connect a build or a test to the session bus of the user. Start a private bus with a temporary `HOME`, `XDG_RUNTIME_DIR` and `XDG_DATA_HOME`.
 - Never read a file below `~/.local/share/keyrings`.
-- Keep the two guards until the gates of [ADR 0008](docs/adr/0008-gates-for-real-secrets.md) pass: `cifrad` and `cifra export` refuse the bus of a login session, and `cifra import` refuses the keyring files of a user. A promise alone does not keep real secrets out.
+- Keep the two guards until the gates of [ADR 0008](docs/adr/0008-gates-for-real-secrets.md) pass. A promise alone does not keep real secrets out.
+  - `cifrad` and `cifra export` refuse the bus of a login session.
+  - `cifra import` refuses the keyring files of a user.
 - Give each key and each password the type `Guarded`, or a key type over it. No function gives their bytes out of the crate `crypto`, with one exception: `Guarded::send` writes a password to a Unix socket.
 - Give each other secret the type `SecretBytes`. It has no `Display`, no `Clone` and a redacted `Debug`, so no format string can print it.
 
@@ -46,7 +53,8 @@ Cifra is a Secret Service provider in Rust. It is not ready for real secrets.
 - Version releases with [Semantic Versioning 2.0.0](https://semver.org/). `Cargo.toml` holds the only version literal.
 - Name each release tag `vX.Y.Z`.
 - Build `CHANGELOG.md` with git-cliff from the commit messages.
-- Push `main` and the tag together, with `git push --atomic origin main vX.Y.Z`. The tag workflow checks the commit itself.
+- Push `main` and the tag together, with `git push --atomic origin main vX.Y.Z`. No workflow starts on a tag.
+- Publish no release before the user asks for it. The repository has no release workflow.
 
 ## Tests
 
@@ -61,6 +69,7 @@ Cifra is a Secret Service provider in Rust. It is not ready for real secrets.
 ## Validation
 
 - Load the `code-quality` skill before you change code.
+- Prove a result on the program that the user runs, in its version. A test with another copy can pass while the program of the user fails.
 - Run `just fmt`, then `just check`, after each change.
 - Run `just docs` after you change a D-Bus interface, its comments or the options of the daemon. The clients read these comments as introspection data.
 - Stage each new file before a Nix command. A flake sees tracked files only.
@@ -98,16 +107,21 @@ Cifra is a Secret Service provider in Rust. It is not ready for real secrets.
 - Start each GitHub step name with a verb, such as `Install Dependencies` or `Run Tests`.
 - Check out release jobs with `fetch-depth: 0`, so that the ancestry check sees the default branch.
 - Keep release secrets in an environment that allows only the release tags. Protect the tags with a tag ruleset.
-- `Publish Release` starts on a `v*` tag and runs every check again before it publishes.
 
 ## Docs
 
 - Keep each doc concise and plain. Each sentence must carry information.
-- Write only standing rules in `AGENTS.md`. A standing rule changes how an agent does later, unrelated tasks.
+- Write only general rules in `AGENTS.md`. A general rule changes how an agent does later, unrelated tasks.
 - Record a fact about one place or one failure at its source: a code comment, a test, a commit body, an ADR or an issue.
 - Generate a reference for options, commands and an API from the code. Write Markdown by hand only for content that no declaration holds. A hand-copied table goes stale.
 - Give the reason of a rule in the same list item, when an agent cannot derive it. The reason decides the cases that the rule does not name.
-- Write English docs in US English, to the [ASD-STE100](https://www.asd-ste100.org/) writing rules:
+- Start a section of rules with a lead paragraph only when its rules share one reason or one principle. State it in one to three descriptions.
+- Write no instruction in a lead. Write each rule as a list item, one rule for each item.
+- A lead must decide a case that no item names. Delete a lead for which you can name no such case.
+- State only what a reader can check in the code, a test, a measurement or a source. Describe a planned feature as planned.
+- Leave out praise words, such as `powerful` or `seamless`. Use `all`, `each` and `never` in a claim only when the code enforces it.
+- Use the word that a developer with English as a second language knows. Explain a term of the project once, at its first use.
+- Write English docs in US English. Follow these rules of [ASD-STE100](https://www.asd-ste100.org/), but not its dictionary:
   - Give one instruction in each sentence.
   - Write instructions in the imperative and in the active voice.
   - Use one word for one meaning, and one meaning for one word.
