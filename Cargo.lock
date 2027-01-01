@@ -109,7 +109,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "cifra-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cifra-control",
  "cifra-crypto",
@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "cifra-control"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rustix",
  "zbus",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "cifra-crypto"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aes",
  "cbc",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "cifra-fuzz"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cifra-control",
  "cifra-crypto",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "cifra-legacy"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cifra-crypto",
  "zeroize",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "cifra-service"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "cifra-control",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "cifra-store"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cifra-crypto",
  "rustix",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "cifra-transport"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aes",
  "cbc",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "cifrad"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cifra-control",
  "cifra-crypto",

@@ -134,8 +134,9 @@
     in
     {
       packages = forAllSystems (pkgs: rec {
-        cifra = pkgs.rustPlatform.buildRustPackage {
-          pname = "cifra";
+        # The programs refuse a login session and its keyrings (ADR 0008).
+        guarded = pkgs.rustPlatform.buildRustPackage {
+          pname = "cifra-guarded";
           inherit version;
           src = rustSource;
           cargoLock.lockFile = ./Cargo.lock;
@@ -152,15 +153,15 @@
           '';
           meta.mainProgram = "cifrad";
         };
-        default = cifra;
+        default = guarded;
 
-        # The programs without the guard, with their units. Never install it outside of a test machine.
-        fixture = import ./nix/fixture.nix { inherit pkgs cifra; };
+        # The programs without the guard, with their units and the PAM files. ADR 0008 says where they may run.
+        fixture = import ./nix/fixture.nix { inherit pkgs guarded; };
 
         # The long soak of gate 3 with its user unit. A change that is not committed has no commit here, and
         # its run never counts.
         soak = import ./nix/soak.nix {
-          inherit pkgs cifra;
+          inherit pkgs guarded;
           python = interopPython pkgs;
           source = testSource;
           commit = self.rev or "unknown";
@@ -171,7 +172,7 @@
           (import ./nix/login.nix {
             inherit
               pkgs
-              cifra
+              guarded
               fixture
               soak
               ;
@@ -182,7 +183,7 @@
           (import ./nix/login.nix {
             inherit
               pkgs
-              cifra
+              guarded
               fixture
               soak
               ;
@@ -193,7 +194,7 @@
           ;
 
         # The example program that fills a store for the interop tests. It is no part of the package.
-        synthetic = cifra.overrideAttrs {
+        synthetic = guarded.overrideAttrs {
           pname = "cifra-synthetic";
           buildPhase = "cargo build --offline --release -p cifra-store --example synthetic";
           doCheck = false;
@@ -206,7 +207,7 @@
         pkgs:
         let
           inherit (self.packages.${pkgs.stdenv.hostPlatform.system})
-            cifra
+            guarded
             fixture
             soak
             synthetic
@@ -229,7 +230,7 @@
             pkgs.runCommand "cifra-${name}"
               {
                 nativeBuildInputs = interopTools pkgs;
-                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
+                TEST_DAEMON = "${guarded}/bin/cifrad --ephemeral";
               }
               ''
                 python -B ${./tests/interop}/test_${builtins.replaceStrings [ "-" ] [ "_" ] name}.py --verbose
@@ -242,9 +243,9 @@
             pkgs.runCommand "cifra-${name}"
               {
                 nativeBuildInputs = interopTools pkgs;
-                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
-                TEST_CIFRAD = "${cifra}/bin/cifrad";
-                TEST_CIFRA = "${cifra}/bin/cifra";
+                TEST_DAEMON = "${guarded}/bin/cifrad --ephemeral";
+                TEST_CIFRAD = "${guarded}/bin/cifrad";
+                TEST_CIFRA = "${guarded}/bin/cifra";
                 TEST_SYNTHETIC = "${synthetic}/bin/synthetic";
                 TEST_KEYRING = oldKeyring pkgs;
               }
@@ -256,16 +257,16 @@
         (import ./nix/login.nix {
           inherit
             pkgs
-            cifra
+            guarded
             fixture
             soak
             ;
         }).checks
         // {
           # The build runs the unit tests.
-          package = cifra;
+          package = guarded;
 
-          clippy = cifra.overrideAttrs (old: {
+          clippy = guarded.overrideAttrs (old: {
             pname = "cifra-clippy";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.clippy ];
             buildPhase = ''
@@ -280,7 +281,7 @@
           # Each fuzz target for a short time, all at once. A runner of GitHub has four cores for the
           # six targets. The gates of ADR 0008 ask for a long run. The limit of 2 GiB finds a length of
           # an input that reserves memory.
-          fuzz-smoke = cifra.overrideAttrs (old: {
+          fuzz-smoke = guarded.overrideAttrs (old: {
             pname = "cifra-fuzz-smoke";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-fuzz ];
             # The instrumentation is an unstable option of the stable compiler.
@@ -315,7 +316,7 @@
           });
 
           # No compiler sees a buffer that is too short for a call of libsodium.
-          crypto-memcheck = cifra.overrideAttrs (old: {
+          crypto-memcheck = guarded.overrideAttrs (old: {
             pname = "cifra-crypto-memcheck";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.valgrind ];
             # The runner of Cargo starts each test program under valgrind.
@@ -330,7 +331,7 @@
           });
 
           # The licenses, the sources and the duplicates of the dependencies.
-          dependencies = cifra.overrideAttrs (old: {
+          dependencies = guarded.overrideAttrs (old: {
             pname = "cifra-dependencies";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-deny ];
             buildPhase = ''
@@ -349,7 +350,7 @@
             pkgs.runCommand "cifra-differential"
               {
                 nativeBuildInputs = interopTools pkgs;
-                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
+                TEST_DAEMON = "${guarded}/bin/cifrad --ephemeral";
                 TEST_PEERS = peers pkgs;
               }
               ''
@@ -366,7 +367,7 @@
             pkgs.runCommand "cifra-store-format"
               {
                 nativeBuildInputs = interopTools pkgs;
-                TEST_CIFRA = "${cifra}/bin/cifra";
+                TEST_CIFRA = "${guarded}/bin/cifra";
                 TEST_SYNTHETIC = "${synthetic}/bin/synthetic";
               }
               ''
@@ -407,7 +408,7 @@
           '';
 
           power-cut = import ./nix/power.nix {
-            inherit pkgs cifra;
+            inherit pkgs guarded;
             python = interopPython pkgs;
           };
 
@@ -432,7 +433,7 @@
             pkgs.runCommand "cifra-docs-reference"
               {
                 nativeBuildInputs = interopTools pkgs;
-                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
+                TEST_DAEMON = "${guarded}/bin/cifrad --ephemeral";
               }
               ''
                 python -B ${self}/scripts/reference.py --check
@@ -444,7 +445,7 @@
             pkgs.runCommand "cifra-lab"
               {
                 nativeBuildInputs = interopTools pkgs;
-                TEST_DAEMON = "${cifra}/bin/cifrad --ephemeral";
+                TEST_DAEMON = "${guarded}/bin/cifrad --ephemeral";
               }
               ''
                 python -B ${self}/scripts/lab.py --check

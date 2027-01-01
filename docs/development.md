@@ -66,7 +66,7 @@ The check `power-cut` boots such a machine too, with `nix/power.nix` and `tests/
 
 ## The long soak
 
-Gate 3 of [ADR 0008](adr/0008-gates-for-real-secrets.md) needs `scripts/soak_live.py live`, which runs until its count is full. The package `soak` has the program and the user unit `cifra-soak.service`. It uses the default package with the guard, a bus of its own and synthetic secrets.
+Gate 3 of [ADR 0008](adr/0008-gates-for-real-secrets.md) needs `scripts/soak_live.py live`, which runs until its count is full. The package `soak` has the program and the user unit `cifra-soak.service`. It uses the package `guarded`, a bus of its own and synthetic secrets.
 
 - All acts follow the running time of the program. A stop or a suspend adds nothing.
 - The first fault ends the run for good. `fault.json` in the root then has its class and its evidence, and each later start ends at once. A new run needs a new root.

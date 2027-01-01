@@ -1,17 +1,17 @@
-# The programs with their user units, the D-Bus file and the PAM files. The daemon has no guard here, so only
-# test machines install this package (ADR 0008).
-{ pkgs, cifra }:
+# The programs with their user units, the D-Bus file and the PAM files. They have no guard, and ADR 0008 says
+# where they may run.
+{ pkgs, guarded }:
 let
-  programs = cifra.overrideAttrs (old: {
-    pname = "cifra-fixture-programs";
+  programs = guarded.overrideAttrs (old: {
+    pname = "cifra-programs";
     cargoBuildFeatures = [
       "cifra-cli/fixture"
       "cifrad/fixture"
     ];
-    # The package `cifra` runs the tests.
+    # The package `guarded` runs the tests.
     doCheck = false;
     meta = old.meta // {
-      description = "Cifra without its guard, for test machines";
+      description = "The keyring daemon cifrad and its command cifra";
     };
   });
   out = placeholder "out";
@@ -21,7 +21,7 @@ let
     cifra = "${out}/bin/cifra";
   };
 in
-pkgs.runCommand "cifra-fixture"
+pkgs.runCommand "cifra-${guarded.version}"
   {
     passthru = { inherit programs; };
 
@@ -70,8 +70,6 @@ pkgs.runCommand "cifra-fixture"
       RestartSec=2
       RestartSteps=3
       RestartMaxDelaySec=10
-      # The guard refused the bus, and a new start would get the same answer.
-      RestartPreventExitStatus=4
       TimeoutStopSec=30
       ${builtins.concatStringsSep "\n" sandbox}
       # Of the runtime directory, only the bus of the session.

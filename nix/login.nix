@@ -2,7 +2,7 @@
 # check boots one machine, and its subtests share that machine.
 {
   pkgs,
-  cifra,
+  guarded,
   fixture,
   soak,
 }:
@@ -17,7 +17,7 @@ let
   };
   tools = {
     cifra = helper;
-    default = "${cifra}/bin/cifrad";
+    guarded = "${guarded}/bin/cifrad";
     python = "${python}/bin/python3";
     pamtester = "${pkgs.pamtester}/bin/pamtester";
     tests = "${../tests/login}";
@@ -153,8 +153,8 @@ in
   # What `just arch-login` takes from Nix. The loader of Arch gives `pamtester` the PAM of Arch.
   archTools = pkgs.writeText "cifra-arch-tools.json" (
     builtins.toJSON (
-      # A build of the default package runs its tests, and no subtest in the container needs it.
-      removeAttrs tools [ "default" ]
+      # A build of `guarded` runs its tests, and no subtest in the container needs it.
+      removeAttrs tools [ "guarded" ]
       // {
         fixture = "${fixture}";
         pamtester = "${pkgs.writeScript "pamtester" ''

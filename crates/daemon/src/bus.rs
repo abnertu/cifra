@@ -11,10 +11,9 @@ use crate::Failure;
 /// The name that a provider of the Secret Service API owns.
 const NAME: &str = "org.freedesktop.secrets";
 
-/// Connect to the session bus, unless a login session uses it.
+/// Connect to the session bus. With the guard, the bus of a login session is an error.
 ///
-/// Until the gates of ADR 0008 pass, no real secret may reach this daemon. The feature `fixture`
-/// takes the guard away, for the package that only a test machine installs.
+/// The feature `fixture` takes the guard away. ADR 0008 says where such a build may run.
 pub async fn connect() -> Result<Connection, Failure> {
     let address = session_bus(!cfg!(feature = "fixture")).map_err(|refusal| match refusal {
         BusRefusal::Login => Failure::LoginBus,

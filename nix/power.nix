@@ -2,7 +2,7 @@
 # page cache.
 {
   pkgs,
-  cifra,
+  guarded,
   python,
 }:
 let
@@ -38,7 +38,7 @@ pkgs.testers.runNixOSTest {
       ];
     };
     environment.systemPackages = [
-      cifra
+      guarded
       pkgs.dbus
       pkgs.lvm2
       python

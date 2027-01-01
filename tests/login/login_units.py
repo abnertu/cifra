@@ -64,10 +64,10 @@ def files(vm: Vm, store: str = STORE) -> str:
 
 
 def guard(vm: Vm) -> None:
-    """the default package refuses the bus of a login session"""
+    """the package `guarded` refuses the bus of a login session"""
     control(vm, "stop", "cifra.service", "cifra.socket")
     # A guard that is gone would serve until the end of the time.
-    output = vm.alice("timeout", "10", vm.tools["default"], status=4)
+    output = vm.alice("timeout", "10", vm.tools["guarded"], status=4)
     check("refused" in output, output)
     check(owner(vm) == "", "somebody owns the name")
 
@@ -78,10 +78,10 @@ def guard(vm: Vm) -> None:
 
 
 def guard_of_passwords(vm: Vm) -> None:
-    """the default build opens no real keyring file, and writes to no bus of a login"""
+    """the package `guarded` opens no real keyring file, and writes to no bus of a login"""
     home = "/home/bob"
     keyrings = f"{home}/.local/share/keyrings"
-    program = f"{Path(vm.tools['default']).parent}/cifra"
+    program = f"{Path(vm.tools['guarded']).parent}/cifra"
     bob = f"setpriv --reuid={BOB} --regid=100 --clear-groups env -i PATH={vm.path}"
     vm.succeed(f"""
         {bob} mkdir -p {keyrings}/below {home}/elsewhere

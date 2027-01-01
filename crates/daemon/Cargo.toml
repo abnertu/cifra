@@ -8,7 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-# No guard against the bus of a login session. Only the package `fixture` for test machines has it.
+# No guard against the bus of a login session. ADR 0008 says where such a build may run.
 fixture = []
 
 [dependencies]

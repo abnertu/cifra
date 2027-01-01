@@ -1,4 +1,4 @@
-//! What this build refuses until the gates of ADR 0008 pass: the secrets of a real login.
+//! What a build with the guard of ADR 0008 refuses: the secrets of a real login.
 
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ pub enum BusRefusal {
 /// The bus of `DBUS_SESSION_BUS_ADDRESS`, unless a login session uses it.
 ///
 /// The guard also refuses an address that it cannot compare with the bus of the login session.
-/// Without `is_guarded`, each bus passes. Only the feature `fixture` of a program may do that.
+/// Without `is_guarded`, each bus passes. The feature `fixture` of a program does that.
 ///
 /// # Errors
 ///

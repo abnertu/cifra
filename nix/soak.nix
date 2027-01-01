@@ -1,8 +1,7 @@
-# The long soak of gate 3 with its user unit. It uses the default package, which has the guard, and a bus of
-# its own. It owns no name on the bus of the session.
+# The long soak of gate 3 with its user unit. It uses the package `guarded`, and a bus of its own. It owns no name on the bus of the session.
 {
   pkgs,
-  cifra,
+  guarded,
   python,
   source,
   commit,
@@ -13,7 +12,7 @@ let
   sandbox = import ./sandbox.nix { inherit pkgs; };
   program = pkgs.writeShellScript "cifra-soak" ''
     export PATH=${pkgs.lib.makeBinPath [ pkgs.dbus ]}
-    export TEST_CIFRAD=${cifra}/bin/cifrad TEST_CIFRA=${cifra}/bin/cifra
+    export TEST_CIFRAD=${guarded}/bin/cifrad TEST_CIFRA=${guarded}/bin/cifra
     exec ${python}/bin/python3 -B ${source}/scripts/soak_live.py "$@"
   '';
 in

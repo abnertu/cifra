@@ -44,5 +44,6 @@ Until 2027-01-01, a return to gnome-keyring was a condition of the switch. On th
 
 ## Consequences
 
-- The system checks need the login bus of their machine. They use a separate build with the cargo feature `fixture`.
+- The system checks need the login bus of their machine. They use a separate build with the cargo feature `fixture`, which has no guard.
+- Until each gate passes, the build without the guard runs only on test machines. Then it becomes the release, and the package `guarded` stays for the soak and the checks.
 - An agent review is no independent audit. The README says so.

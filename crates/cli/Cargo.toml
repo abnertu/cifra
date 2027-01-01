@@ -12,7 +12,7 @@ name = "cifra"
 path = "src/main.rs"
 
 [features]
-# No guard against the keyring directory and the bus of a user. Only the package `fixture` for test machines has it.
+# No guard against the keyring directory and the bus of a user. ADR 0008 says where such a build may run.
 fixture = []
 
 [dependencies]
