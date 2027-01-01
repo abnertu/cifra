@@ -38,6 +38,9 @@ This document states what the finished daemon protects and what it does not. It 
 - A crash or a failed write during a password change can leave the old key slot in `keys.copy`. The next unlock of the screen or `cifra verify --repair` removes it. When `keys` is lost before that, only the old password opens the store ([Durability](durability.md#why-each-crash-point-is-safe)).
 - The daemon can put back a lost `keys.copy` beside a `keys` that another program replaced. The copy then opens with the password of the last unlock, also when the new `keys` does not.
 - A removed item, and the old value of a changed one, stay in the older files of the collection, also in `.refused.<n>`. The password opens them.
+- After `cifra import`, the old keyring file still has each secret. Its password is the first one of the store, and its key derivation is weaker than that of Cifra ([ADR 0019](adr/0019-open-the-old-keyring-file.md)).
+- Until the gates pass, `cifra import` refuses the files in `.local/share/keyrings` and `.gnome2/keyrings` of the home in the password database. It does not know a keyring at another place, such as another `$XDG_DATA_HOME` or a copy.
+- `cifra import` cannot tell a file that was changed in its open part. Nothing authenticates the IDs and the types there.
 - Two items with an equal attribute have an equal hash in the file.
 - Nothing authenticates the view of a locked collection. The unlock finds a changed file.
 - A locked item answers an empty label and no attributes. Its path, its times and the result of a search stay open to each program of the user.

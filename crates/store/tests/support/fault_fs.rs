@@ -35,6 +35,10 @@ pub struct Disk {
     live: Table,
     /// The entries at the last sync of the directory.
     durable: Table,
+    /// Whether the directory has the place of the store, as a program sees it.
+    placed: bool,
+    /// The same at the last sync of the parent directory.
+    durably_placed: bool,
     clock: i64,
 }
 
@@ -88,6 +92,11 @@ impl Disk {
         }
 
         states
+    }
+
+    /// Whether the directory can have the place of the store after a power loss: each answer.
+    pub fn places_after_power_loss(&self) -> BTreeSet<bool> {
+        BTreeSet::from([self.placed, self.durably_placed])
     }
 
     /// The files as a program sees them.
@@ -449,6 +458,22 @@ impl Vfs for FaultFs {
         state.call("same place")?;
 
         Ok(!state.moved)
+    }
+
+    fn take_place(&self, _name: &str) -> Result<(), Errno> {
+        let mut state = self.state();
+        state.call("take place")?;
+        state.disk.placed = true;
+
+        Ok(())
+    }
+
+    fn sync_parent(&self) -> Result<(), Errno> {
+        let mut state = self.state();
+        state.call("sync parent")?;
+        state.disk.durably_placed = state.disk.placed;
+
+        Ok(())
     }
 }
 

@@ -88,6 +88,55 @@ fn without_daemon() -> Result<(), Failure> {
     Err(Failure::Silent(1))
 }
 
+/// The generation and the number of items that a daemon serves from the store in `directory`.
+/// `None` without a daemon. A daemon that serves no items of this store is an error.
+pub fn served(directory: &Path) -> Result<Option<String>, Failure> {
+    // Without the variable, no daemon of this session has a socket.
+    if cifra_control::socket_directory().is_none() {
+        return Ok(None);
+    }
+
+    let Some(report) = ask(Kind::Status, &[])? else {
+        return Ok(None);
+    };
+    let find = |name: &str| {
+        report
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix(": "))
+    };
+    let refuse = |reason: String| Err(Failure::Other(format!("the daemon {reason}")));
+    if let Some(reason) = find("waiting") {
+        return refuse(format!(
+            "waits: {reason}. End the program that it waits for, and try again"
+        ));
+    }
+
+    match find("store") {
+        Some(store) if Path::new(store) == directory => {}
+        Some("none") => {
+            return refuse("has no store. Restart it, unlock it, and try again".to_owned());
+        }
+        store => {
+            return refuse(format!(
+                "serves another store: {}. This command reads {}",
+                store.unwrap_or("unknown"),
+                directory.display()
+            ));
+        }
+    }
+
+    let state = find("login.collection").unwrap_or("not served");
+    match state.strip_prefix("open ") {
+        Some(numbers) => Ok(Some(numbers.to_owned())),
+        None if state.starts_with("locked") => {
+            refuse("is locked. Run `cifra unlock`, and try again".to_owned())
+        }
+        None => refuse(format!(
+            "does not serve the items: {state}. Run `cifra status` for the next step"
+        )),
+    }
+}
+
 pub fn not_running() -> Failure {
     Failure::Other("the daemon is not running".to_owned())
 }

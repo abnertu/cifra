@@ -15,9 +15,9 @@ use crate::store::{Candidate, KEY_FILES, KeyFileName, NewStore, Pair};
 use crate::{Collection, CollectionFile, FileState, Held, KeyFile, Reason, Store, Unlocked};
 
 /// The collection file of a new store.
-const LOGIN: &str = "login.collection";
+pub const LOGIN: &str = "login.collection";
 /// The files that a write leaves when it stops in the middle.
-const RESTS: [&str; 3] = [".keys.new", ".keys.copy.new", ".login.collection.new"];
+pub const RESTS: [&str; 3] = [".keys.new", ".keys.copy.new", ".login.collection.new"];
 
 /// The next key file of an open store, from a thread that computed the password hash.
 #[derive(Clone)]

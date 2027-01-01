@@ -4,7 +4,10 @@
 let
   programs = cifra.overrideAttrs (old: {
     pname = "cifra-fixture-programs";
-    cargoBuildFeatures = [ "cifrad/fixture" ];
+    cargoBuildFeatures = [
+      "cifra-cli/fixture"
+      "cifrad/fixture"
+    ];
     # The package `cifra` runs the tests.
     doCheck = false;
     meta = old.meta // {

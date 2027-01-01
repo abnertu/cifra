@@ -240,8 +240,9 @@ mod tests {
             "write" => "write the new file",
             "sync" => "sync the new file",
             "rename" => "rename the new file",
-            "sync directory" => "not durable",
+            "sync directory" | "sync parent" => "not durable",
             "link" => "give the old file another name",
+            "take place" => "give the new store its name",
             call => panic!("{call}"),
         };
         // The same call for an older file has another reason in its text.
@@ -609,6 +610,78 @@ mod tests {
             assert!(matches!(create(&store), Err(Error::NotEmpty { .. })));
             assert!(directory.files() == state);
         }
+    }
+
+    /// A store with two items of another store, one of them above the other in time.
+    fn with_old_items() -> NewStore {
+        let mut new = NewStore::make(&password("one"), Cost::FLOOR, TIME).unwrap();
+        for (name, modified) in [("first", 9), ("second", 5)] {
+            new.add(&meta(name), &secret(name), 3, modified).unwrap();
+        }
+
+        new
+    }
+
+    /// The store that [`with_old_items`] gives is there, with both times of each item.
+    fn assert_old_items(files: &Files, passwords: &Passwords) {
+        assert!(passwords.opens(files, "one"));
+        assert_equal_key_files(files);
+        let store = Store::on(FaultFs::with(files));
+        let unlocked = store.unlock(&password("one")).unwrap();
+        let login = store.collection("login", &unlocked).unwrap();
+        let times: Vec<_> = login
+            .items()
+            .map(|item| (item.id, item.created, item.modified))
+            .collect();
+        assert_eq!(times, [(1, 3, 9), (2, 3, 5)]);
+        let names = content(&login).1.into_iter().map(|(_, label, _)| label);
+        assert_eq!(names.collect::<Vec<_>>(), ["first", "second"]);
+    }
+
+    #[test]
+    fn crash_at_each_point_of_an_import() {
+        let passwords = Passwords::default();
+        let directory = FaultFs::default();
+        directory.arm(None);
+        hold(&directory).publish(with_old_items(), "cifra").unwrap();
+        let mut seen = BTreeSet::new();
+        for disk in directory.before_each_call() {
+            let places = disk.places_after_power_loss();
+            for state in disk.after_power_loss() {
+                // A directory that has the place is a store for the daemon.
+                if places.contains(&true) {
+                    assert_old_items(&state, &passwords);
+                }
+
+                // The next import starts from what this one left.
+                if places.contains(&false) && seen.insert(state.clone()) {
+                    let directory = FaultFs::with(&state);
+                    hold(&directory).publish(with_old_items(), "cifra").unwrap();
+                    assert_old_items(&directory.files(), &passwords);
+                    assert_no_rest(&directory, Fault::Short(0, None));
+                }
+            }
+        }
+
+        assert!(seen.len() > 10, "{} states", seen.len());
+        let disk = directory.disk();
+        assert_eq!(disk.places_after_power_loss(), BTreeSet::from([true]));
+        for state in disk.after_power_loss() {
+            assert_old_items(&state, &passwords);
+        }
+    }
+
+    #[test]
+    fn an_import_removes_no_file_of_a_person() {
+        // `keys` has the name of a rest, and the other file shows that no import made the directory.
+        let files = Files::from([
+            ("keys".to_owned(), new_store().0["keys"].clone()),
+            ("notes".to_owned(), b"a file of a person".to_vec()),
+        ]);
+        let directory = FaultFs::with(&files);
+        let refused = hold(&directory).publish(with_old_items(), "cifra");
+        assert!(matches!(refused, Err(Error::NotEmpty { file }) if file == "notes"));
+        assert!(directory.files() == files);
     }
 
     /// A key file with the password `one` and more, and what a change makes of it.

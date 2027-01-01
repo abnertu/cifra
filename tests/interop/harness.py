@@ -267,6 +267,8 @@ class DaemonTest(unittest.TestCase):
     place: str | None = None
     # The daemon under test.
     command = DAEMON
+    # The password that a provider can take from its standard input.
+    password = b"synthetic"
 
     def setUp(self) -> None:
         self.start_bus()
@@ -333,7 +335,7 @@ class DaemonTest(unittest.TestCase):
         # gnome-keyring takes its password here. Another daemon ignores it.
         # A daemon that ends at once closes it.
         with suppress(BrokenPipeError), daemon.stdin:
-            daemon.stdin.write(b"synthetic")
+            daemon.stdin.write(self.password)
 
         return daemon
 
@@ -360,6 +362,21 @@ class DaemonTest(unittest.TestCase):
             time.sleep(0.02)
 
         client.close()
+
+    def wait_for_socket(self) -> None:
+        """Wait until the daemon listens for `cifra`. It takes its name before that."""
+        path = Path(os.environ["XDG_RUNTIME_DIR"]) / "cifra" / "control"
+        deadline = time.monotonic() + 10
+        while True:
+            with socket.socket(socket.AF_UNIX) as connection, suppress(OSError):
+                connection.connect(str(path))
+
+                return
+
+            if self.daemon.poll() is not None or time.monotonic() > deadline:
+                self.fail(f"the daemon has no socket: {self.log.read_text(errors='replace')}")
+
+            time.sleep(0.02)
 
     def connect(self) -> Client:
         """A new client that leaves the bus at the end of the test."""

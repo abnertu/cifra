@@ -113,6 +113,7 @@ version = "0.0.0"
 dependencies = [
  "cifra-control",
  "cifra-crypto",
+ "cifra-legacy",
  "cifra-store",
  "clap",
  "rustix",

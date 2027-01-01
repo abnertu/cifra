@@ -1,9 +1,10 @@
-//! `cifra` makes a store, checks it, changes its password, brings back an older generation, and
+//! `cifra` makes a store, fills it from an old keyring, checks it, changes its password, brings back an older generation, and
 //! opens the keyring of the daemon.
 
 #![forbid(unsafe_code)]
 
 mod control;
+mod import;
 mod pam;
 mod password;
 mod recover;
@@ -30,9 +31,11 @@ use crate::password::Passwords;
 /// The store is the directory `cifra` in `$XDG_DATA_HOME`, or in `~/.local/share` without
 /// that variable. Each password is one line of standard input. A terminal does not show it.
 ///
-/// Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 5 for a wrong password,
+/// Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 4 when this build
+/// refuses the keyring file of a user, 5 for a wrong password,
 /// 6 when a file of the store is refused, `keys.copy` is not the same as `keys`, or `status`
-/// has a line that needs a person, 8 when the daemon gave no answer in time.
+/// has a line that needs a person, or `import` finds an item that it cannot carry or that
+/// differs, 8 when the daemon gave no answer in time.
 #[derive(Parser)]
 #[command(version)]
 struct Options {
@@ -47,6 +50,32 @@ enum Command {
     /// The data directory must be absent or empty. It can also hold what a creation left that
     /// stopped before its key file.
     Init(Kdf),
+    /// Make a store with the items of a keyring file of gnome-keyring.
+    ///
+    /// The password of the file becomes that of the store. Nothing writes to the file. The data
+    /// directory must be absent or empty, and a daemon must not run on it.
+    ///
+    /// The store gets each item with its label, attributes, secret and both times, or no store is
+    /// made. A record that this program does not know stops the import. Access lists and a lock
+    /// timeout stay behind, and the output counts them.
+    ///
+    /// The output holds no label, no attribute and no secret. At the end, the command compares the
+    /// file with the store, as `--verify` does.
+    Import {
+        /// The keyring file, such as a copy of `login.keyring`.
+        file: PathBuf,
+        /// Check the file and print the counts, without a store.
+        #[arg(long, conflicts_with_all = ["kdf_memory", "kdf_passes"])]
+        dry_run: bool,
+        /// Compare the file with the store that an import made, and change nothing.
+        ///
+        /// Exits with 6 when an item is different or missing, and prints its IDs. A daemon that
+        /// runs must serve the same store, open and with the same items.
+        #[arg(long, conflicts_with_all = ["dry_run", "kdf_memory", "kdf_passes"])]
+        verify: bool,
+        #[command(flatten)]
+        kdf: Kdf,
+    },
     /// Open each file of the store, and print its state.
     ///
     /// The output holds no label, no attribute and no secret.
@@ -153,6 +182,8 @@ impl Kdf {
     }
 }
 
+/// The exit status when the guard of this build refuses, as that of `cifrad`.
+const GUARDED: u8 = 4;
 /// The exit status when the daemon gave no answer in time. It can still finish the request.
 const NO_ANSWER: u8 = 8;
 
@@ -317,6 +348,15 @@ fn run(command: Command) -> Result<(), Failure> {
 
             Ok(())
         }
+        Command::Import {
+            file, verify: true, ..
+        } => import::verify(&file),
+        Command::Import {
+            file,
+            dry_run: true,
+            ..
+        } => import::dry_run(&file),
+        Command::Import { file, kdf, .. } => import::import(&file, kdf.cost()?),
         Command::Verify {
             no_password,
             repair,

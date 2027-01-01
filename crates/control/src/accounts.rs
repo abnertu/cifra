@@ -1,5 +1,9 @@
 //! The accounts of this machine, for a login that the keyring follows.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
 /// The file with the accounts.
 pub const ACCOUNTS: &str = "/etc/passwd";
 
@@ -34,17 +38,31 @@ pub fn has_account(accounts: &[u8], user: u32) -> bool {
     lines(accounts).any(|(_, id)| id == Some(user))
 }
 
+/// The home of a user ID, in the bytes of [`ACCOUNTS`]. The first line with the ID decides.
+#[must_use]
+pub fn home(accounts: &[u8], user: u32) -> Option<&Path> {
+    accounts
+        .split(|byte| *byte == b'\n')
+        .find(|line| parse(line).1 == Some(user))?
+        .split(|byte| *byte == b':')
+        .nth(5)
+        .map(|home| Path::new(OsStr::from_bytes(home)))
+        .filter(|home| home.is_absolute())
+}
+
 /// The name and the user ID of each line.
 fn lines(accounts: &[u8]) -> impl Iterator<Item = (&[u8], Option<u32>)> {
-    accounts.split(|byte| *byte == b'\n').map(|line| {
-        let mut fields = line.split(|byte| *byte == b':');
-        let name = fields.next().unwrap_or_default();
-        let id = fields
-            .nth(1)
-            .and_then(|id| str::from_utf8(id).ok()?.parse().ok());
+    accounts.split(|byte| *byte == b'\n').map(parse)
+}
 
-        (name, id)
-    })
+fn parse(line: &[u8]) -> (&[u8], Option<u32>) {
+    let mut fields = line.split(|byte| *byte == b':');
+    let name = fields.next().unwrap_or_default();
+    let id = fields
+        .nth(1)
+        .and_then(|id| str::from_utf8(id).ok()?.parse().ok());
+
+    (name, id)
 }
 
 #[cfg(test)]
@@ -78,6 +96,8 @@ mod tests {
             );
         }
 
+        assert_eq!(home(LINES, 1000), Some(Path::new("/home/one")));
+        assert_eq!(home(LINES, 7), None);
         assert!(has_account(LINES, 1001));
         assert!(!has_account(LINES, 7));
     }

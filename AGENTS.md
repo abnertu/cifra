@@ -9,7 +9,7 @@ Cifra is a Secret Service provider in Rust. It is not ready for real secrets.
 - Use synthetic values in tests and fixtures.
 - Never connect a build or a test to the session bus of the user. Start a private bus with a temporary `HOME`, `XDG_RUNTIME_DIR` and `XDG_DATA_HOME`.
 - Never read a file below `~/.local/share/keyrings`.
-- Keep the guard that refuses the bus of a login session until the gates of [ADR 0008](docs/adr/0008-gates-for-real-secrets.md) pass. A promise alone does not keep real secrets out.
+- Keep the two guards until the gates of [ADR 0008](docs/adr/0008-gates-for-real-secrets.md) pass: `cifrad` refuses the bus of a login session, and `cifra import` the keyring files of a user. A promise alone does not keep real secrets out.
 - Give each key and each password the type `Guarded`, or a key type over it. No function gives their bytes out of the crate `crypto`, with one exception: `Guarded::send` writes a password to a Unix socket.
 - Give each other secret the type `SecretBytes`. It has no `Display`, no `Clone` and a redacted `Debug`, so no format string can print it.
 

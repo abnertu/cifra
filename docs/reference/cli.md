@@ -11,12 +11,13 @@ Use synthetic secrets only. No part of the code has an independent audit.
 
 The store is the directory `cifra` in `$XDG_DATA_HOME`, or in `~/.local/share` without that variable. Each password is one line of standard input. A terminal does not show it.
 
-Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 5 for a wrong password, 6 when a file of the store is refused, `keys.copy` is not the same as `keys`, or `status` has a line that needs a person, 8 when the daemon gave no answer in time.
+Exit status: 0 after success, 1 after a fault, 2 for a wrong option, 4 when this build refuses the keyring file of a user, 5 for a wrong password, 6 when a file of the store is refused, `keys.copy` is not the same as `keys`, or `status` has a line that needs a person, or `import` finds an item that it cannot carry or that differs, 8 when the daemon gave no answer in time.
 
 Usage: cifra <COMMAND>
 
 Commands:
   init             Make a store with one password and the empty collection `login`
+  import           Make a store with the items of a keyring file of gnome-keyring
   verify           Open each file of the store, and print its state
   change-password  Replace a password. The first line of the input is the old one, the second line the new one
   add-password     Let the password of the login open the keyring too. `passwd` runs this through PAM
@@ -45,6 +46,46 @@ The data directory must be absent or empty. It can also hold what a creation lef
 Usage: cifra init [OPTIONS]
 
 Options:
+      --kdf-memory <MiB>
+          The memory of the password hash
+
+          [default: 256]
+
+      --kdf-passes <N>
+          The passes of the password hash over its memory
+
+          [default: 3]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### cifra import
+
+```text
+Make a store with the items of a keyring file of gnome-keyring.
+
+The password of the file becomes that of the store. Nothing writes to the file. The data directory must be absent or empty, and a daemon must not run on it.
+
+The store gets each item with its label, attributes, secret and both times, or no store is made. A record that this program does not know stops the import. Access lists and a lock timeout stay behind, and the output counts them.
+
+The output holds no label, no attribute and no secret. At the end, the command compares the file with the store, as `--verify` does.
+
+Usage: cifra import [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          The keyring file, such as a copy of `login.keyring`
+
+Options:
+      --dry-run
+          Check the file and print the counts, without a store
+
+      --verify
+          Compare the file with the store that an import made, and change nothing.
+
+          Exits with 6 when an item is different or missing, and prints its IDs. A daemon that runs must serve the same store, open and with the same items.
+
       --kdf-memory <MiB>
           The memory of the password hash
 

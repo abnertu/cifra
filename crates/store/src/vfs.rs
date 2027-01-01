@@ -111,6 +111,21 @@ pub trait Vfs: Send {
     ///
     /// The error of the system.
     fn same_place(&self) -> Result<bool, Errno>;
+
+    /// Give the directory the name `name` beside its own, in one step. This replaces nothing but an
+    /// empty directory.
+    ///
+    /// # Errors
+    ///
+    /// `Errno::NOTEMPTY` or `Errno::EXIST` for a directory with a file, and each error of the system.
+    fn take_place(&self, name: &str) -> Result<(), Errno>;
+
+    /// Make the name of the directory durable.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system.
+    fn sync_parent(&self) -> Result<(), Errno>;
 }
 
 /// A file that [`Vfs::create`] made.
@@ -260,6 +275,17 @@ impl Vfs for RealFs {
         let here = fs::fstat(&self.directory)?;
 
         Ok((there.st_dev, there.st_ino) == (here.st_dev, here.st_ino))
+    }
+
+    fn take_place(&self, name: &str) -> Result<(), Errno> {
+        fs::renameat(CWD, &self.path, CWD, self.path.with_file_name(name))
+    }
+
+    fn sync_parent(&self) -> Result<(), Errno> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+
+        // This also names the parent when the directory has another name by now.
+        fs::fsync(fs::openat(&self.directory, "..", flags, Mode::empty())?)
     }
 }
 

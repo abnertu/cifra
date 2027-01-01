@@ -50,7 +50,7 @@ The Rust toolchain comes from the locked nixpkgs. The repository has no `rust-to
 
 The checks with a name that starts with `login` boot a NixOS machine with the package `fixture`. They need `/dev/kvm`. `nix/login.nix` has the machines, and `tests/login/` has the subtests. Each check boots one machine for the subtests that share it.
 
-- Never install or start `fixture` on a computer that you use. Its daemon has no guard ([ADR 0008](adr/0008-gates-for-real-secrets.md)).
+- Never install or start `fixture` on a computer that you use. Its programs have no guard ([ADR 0008](adr/0008-gates-for-real-secrets.md)).
 - A machine takes 1 GB of memory. Use `nix build --max-jobs 2` for these checks when little memory is free.
 - `nix build --print-build-logs .#checks.x86_64-linux.login-root` runs one check, and the log names each subtest.
 

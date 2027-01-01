@@ -6,10 +6,7 @@
 
 import os
 import re
-import socket
 import subprocess
-import time
-from contextlib import suppress
 from pathlib import Path
 
 import store_reader
@@ -53,20 +50,6 @@ class DurableTest(DaemonTest):
         self.wait_for_name()
         self.wait_for_socket()
         self.client = self.connect()
-
-    def wait_for_socket(self) -> None:
-        """Wait until the daemon listens for `cifra`. It takes its name before that."""
-        deadline = time.monotonic() + 10
-        while True:
-            with socket.socket(socket.AF_UNIX) as connection, suppress(OSError):
-                connection.connect(str(self.runtime_directory / "control"))
-
-                return
-
-            if self.daemon.poll() is not None or time.monotonic() > deadline:
-                self.fail(f"the daemon has no socket: {self.log.read_text(errors='replace')}")
-
-            time.sleep(0.02)
 
     def kill(self) -> None:
         """End the daemon without a word."""

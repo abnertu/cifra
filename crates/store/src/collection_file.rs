@@ -955,6 +955,20 @@ impl Collection {
     ///
     /// `Failure::Limit` when the collection has no place or no ID left. It then stays as it was.
     pub fn insert(&mut self, meta: &Meta, secret: &Secret, time: u64) -> Result<u64, Failure> {
+        let id = self.insert_old(meta, secret, time, time)?;
+        self.state.header.modified = time;
+
+        Ok(id)
+    }
+
+    /// Add an item with the times that it had in another store. The time of the collection stays.
+    pub(crate) fn insert_old(
+        &mut self,
+        meta: &Meta,
+        secret: &Secret,
+        created: u64,
+        modified: u64,
+    ) -> Result<u64, Failure> {
         let id = self.state.header.next_id;
         if self.state.items.len() >= limits::ITEMS || id >= limits::COUNTER {
             return Err(Failure::Limit("the collection is full"));
@@ -962,8 +976,8 @@ impl Collection {
 
         let item = StoredItem {
             id,
-            created: time,
-            modified: time,
+            created,
+            modified,
             hashes: self.state.header.index(meta)?,
             meta: self.seal_part(id, Part::Meta, &meta.encode()?)?,
             secret: self.seal_part(id, Part::Secret, &secret.encode()?)?,
@@ -972,7 +986,6 @@ impl Collection {
         check_size(&self.state.header, self.state.items.iter().chain([&item]))?;
         self.state.items.push(item);
         self.state.header.next_id = id.saturating_add(1);
-        self.state.header.modified = time;
 
         Ok(id)
     }

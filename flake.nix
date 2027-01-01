@@ -80,6 +80,9 @@
           };
         };
 
+      # The gnome-keyring that the checks import from and export to.
+      oldKeyring = pkgs: "${pkgs.gnome-keyring}/bin/gnome-keyring-daemon";
+
       # The tests of the daemon and the kill loop. A change to a document then runs none of them.
       testSource =
         let
@@ -243,6 +246,7 @@
                 TEST_CIFRAD = "${cifra}/bin/cifrad";
                 TEST_CIFRA = "${cifra}/bin/cifra";
                 TEST_SYNTHETIC = "${synthetic}/bin/synthetic";
+                TEST_KEYRING = oldKeyring pkgs;
               }
               ''
                 ${script}
@@ -375,6 +379,11 @@
             timeout 600 python -B ${testSource}/tests/interop/test_login.py --verbose
           '';
 
+          # The files of gnome-keyring, and files that it never writes.
+          import = durableTest "import" ''
+            timeout 600 python -B ${testSource}/tests/interop/test_import.py --verbose
+          '';
+
           # Kills in the middle of writes. A kill keeps the page cache, so the tests of the store and
           # `syscall-order` hold the order of the syncs. In 60 seconds, a runner of GitHub made 129
           # rounds, and a workstation under other load 72.
@@ -485,6 +494,7 @@
         default = pkgs.mkShell {
           buildInputs = [ pkgs.libsodium ];
           TEST_PEERS = peers pkgs;
+          TEST_KEYRING = oldKeyring pkgs;
           packages =
             interopTools pkgs
             ++ sourceTools pkgs

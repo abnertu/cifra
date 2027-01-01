@@ -14,8 +14,8 @@ use crate::error::Error;
 use crate::history::Older;
 use crate::vfs::{Found, NewFile, RealFs, Stamp, Vfs};
 use crate::{
-    Change, Collection, CollectionFile, KeyFile, LockedView, Reason, collection_file, envelope,
-    history, key_file, limits,
+    Change, Collection, CollectionFile, KeyFile, LockedView, Meta, Reason, Secret, collection_file,
+    envelope, history, key_file, limits,
 };
 
 /// The end of the name of each collection file.
@@ -311,6 +311,23 @@ impl NewStore {
             master: Arc::new(master),
             login,
         })
+    }
+
+    /// Add an item with the times that it had in another store. Returns its ID.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Limit` when the collection has no place left.
+    pub fn add(
+        &mut self,
+        meta: &Meta,
+        secret: &Secret,
+        created: u64,
+        modified: u64,
+    ) -> Result<u64, Error> {
+        self.login
+            .insert_old(meta, secret, created, modified)
+            .map_err(|failure| Error::of_file("login.collection", failure))
     }
 }
 

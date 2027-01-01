@@ -136,6 +136,18 @@ A login password that opens a slot also repairs the pair, because it opened the 
 
 A password from a terminal repairs nothing. It can be an old one that opens an old `keys.copy` beside a broken newer `keys`. For the same reason, a new password never goes over a refused `keys`. The daemon first brings back a `keys` that decayed since the unlock.
 
+### The write of an import
+
+[`cifra import`](reference/cli.md) makes a store with many items. No program may find a part of them, so the store gets its name last:
+
+1. Refuse when the directory `cifra` has a file. Take the lock of an empty one, so that no daemon runs on it.
+2. Make the directory `cifra.import` beside it, and take its lock. Remove the files of a store that a stopped import left there. Refuse when it has another file.
+3. Write `login.collection`, `keys` and `keys.copy` there. Each file gets its bytes and a sync before its name, and the directory gets a sync after each name.
+4. Rename `cifra.import` to `cifra`. The system replaces nothing but an empty directory.
+5. Sync the directory above.
+
+A crash before step 4 leaves no store in `cifra`, and the next import starts again. A crash after it leaves the whole store. `cifra import --verify` then compares it with the old file. When no import runs again, `cifra.import` stays. It can hold each item in sealed form, so remove it by hand.
+
 ### When a step fails
 
 - **A failure before the rename is complete** leaves the old state in memory and on the disk. The client gets an error, and no signal goes out.
@@ -158,6 +170,7 @@ A crash between the two leaves an older `keys.copy`, which opens only with the o
 - **A test of the service** fails the sync, and compares what the client hears.
 - **The kill loop** ends the real daemon in its writes, and compares the keyring with a list of the acknowledged changes.
 - **A trace of the system calls** shows that the real code syncs in this order.
+- **An import** also runs on the model, with a stop before each call. Each state has no store or the whole one, and the next import works.
 
 ## Limits of the claim
 

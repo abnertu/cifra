@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 from durable import CIFRA, CIFRAD, PASSWORD, DurableTest
+from keyring_file import OldItem, write
 
 STRACE = shutil.which("strace") or "strace"
 UNSHARE = shutil.which("unshare") or "unshare"
@@ -109,6 +110,25 @@ class SystemCallTest(DurableTest):
             self.assertEqual(sync[1], create[1])
             self.assertEqual(last_sync[1], rename[1])
             self.assertNotEqual(sync[1], last_sync[1])
+
+    def test_an_import(self) -> None:
+        self.kill()
+        old = self.home / "old.keyring"
+        old.write_bytes(write([OldItem(1)], PASSWORD))
+        self.store.rename(self.home / "before")
+        trace = self.home / "import.trace"
+        subprocess.run(
+            strace(trace, CIFRA, "import", str(old), *self.cost),
+            input=PASSWORD + b"\n",
+            stdout=subprocess.DEVNULL,
+            check=True,
+            timeout=60,
+        )
+
+        # Both directories get a durable name. Three files get theirs, and then the whole store.
+        calls = [call[0] for call in read_calls(trace)]
+        file = ["create", "write", "fsync", "renameat", "fsync"]
+        self.assertEqual(calls, ["fsync", "fsync", *file * 3, "renameat", "fsync"])
 
 
 if __name__ == "__main__":

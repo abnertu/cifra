@@ -16,6 +16,7 @@ mod history;
 mod key_file;
 pub mod limits;
 mod parts;
+mod place;
 mod recover;
 mod refusal;
 mod slots;
@@ -26,6 +27,7 @@ pub use collection_file::{Change, Collection, CollectionFile, ItemInfo, LockedVi
 pub use error::Error;
 pub use key_file::KeyFile;
 pub use parts::{Meta, Secret};
+pub use place::Place;
 pub use recover::{Recovered, Version};
 pub use refusal::{Failure, Reason};
 pub use slots::KeyChange;
