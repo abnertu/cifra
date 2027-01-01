@@ -10,11 +10,12 @@ mod items;
 mod pam;
 mod password;
 mod recover;
+mod swap;
 mod target;
 
 use std::io::{self, Write};
 use std::panic;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -170,6 +171,26 @@ enum Command {
     Status,
 }
 
+impl Command {
+    /// Whether this process opens secrets or computes the hash of a password. Neither fits in
+    /// locked memory. For each other command, the daemon does both.
+    fn holds_secrets(&self) -> bool {
+        match self {
+            Self::Init(_)
+            | Self::Import { .. }
+            | Self::Export { .. }
+            | Self::ChangePassword(_)
+            | Self::Recover { .. } => true,
+            Self::Verify { no_password, .. } => !no_password,
+            Self::AddPassword { .. }
+            | Self::RepairPassword
+            | Self::Unlock { .. }
+            | Self::Lock
+            | Self::Status => false,
+        }
+    }
+}
+
 /// The cost of the password hash. A higher cost makes each guess and each unlock slower.
 #[derive(Args)]
 struct Kdf {
@@ -302,6 +323,13 @@ fn main() -> ExitCode {
         command,
         Command::Unlock { pam: true } | Command::AddPassword { .. }
     );
+    if command.holds_secrets() && swap::is_usable(Path::new("/")) {
+        complain(
+            "warning: secrets and keys in the memory of this command can reach swap. To prevent \
+             that, start it with `systemd-run --user --scope -p MemorySwapMax=0`",
+        );
+    }
+
     let result = cifra_crypto::init()
         .map_err(Failure::from)
         .and_then(|()| run(command));

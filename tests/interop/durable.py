@@ -11,6 +11,7 @@ from pathlib import Path
 
 import store_reader
 from harness import LOGIN, DaemonTest
+from swap import without_warning
 
 CIFRAD = os.environ["TEST_CIFRAD"]
 CIFRA = os.environ["TEST_CIFRA"]
@@ -66,7 +67,7 @@ class DurableTest(DaemonTest):
             timeout=60,
             check=False,
         )
-        output = result.stdout.decode()
+        output = without_warning(result.stdout.decode())
         self.assertEqual(result.returncode, status, output)
 
         return output

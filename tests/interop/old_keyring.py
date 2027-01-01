@@ -14,6 +14,7 @@ from pathlib import Path
 import store_reader
 from durable import CIFRA, CIFRAD
 from harness import DaemonTest, RemoteError, Session
+from swap import without_warning
 
 KEYRING = os.environ["TEST_KEYRING"]
 MARKER = "marker"
@@ -101,7 +102,7 @@ class KeyringTest(DaemonTest):
             timeout=60,
             check=False,
         )
-        output = result.stdout.decode()
+        output = without_warning(result.stdout.decode())
         self.assertNotIn(MARKER, output)
         self.assertEqual(result.returncode, status, output)
 

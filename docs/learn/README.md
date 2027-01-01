@@ -25,3 +25,5 @@ Each exercise has a question, a command and the output to expect. In an output, 
 Use synthetic secrets only. The lab cannot reach your own keyring, because its bus is private and starts no other program.
 
 An interactive shell also prints a line such as `[1] 4242` when a command starts or ends in the background. The outputs in the chapters leave it out.
+
+On a system with swap, `cifra` first warns that secrets can reach it. The outputs leave out this line too. [Chapter 7](07-where-secrets-leak.md) explains swap.

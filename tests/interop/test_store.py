@@ -38,6 +38,7 @@ from store_reader import (
     read_key_file,
     read_store,
 )
+from swap import WARNING, without_warning
 
 VECTORS = store_vectors.VECTORS
 REFUSED = VECTORS / "refused"
@@ -314,7 +315,21 @@ class CommandTest(unittest.TestCase):
         status: int = 0,
         limit: Callable[[], None] | None = None,
     ) -> str:
-        """Run a program with the store, and return its output and its errors."""
+        """Run a program with the store, and return its output and its errors.
+
+        The warning about swap is left out, because it depends on the system.
+        """
+
+        return without_warning(self.run_as_it_is(*command, text=text, status=status, limit=limit))
+
+    def run_as_it_is(
+        self,
+        *command: str,
+        text: bytes = b"",
+        status: int = 0,
+        limit: Callable[[], None] | None = None,
+    ) -> str:
+        """Run a program with the store, and return its whole output."""
         result = subprocess.run(
             command,
             input=text,
@@ -808,6 +823,62 @@ class StaleCopyTest(CommandTest):
                 read_key_file(self.store / name, PASSWORD)
 
 
+class SwapTest(CommandTest):
+    """`cifra` in a mount namespace with a list of the swaps, and in no group of version 2."""
+
+    HEADER = "Filename\tType\tSize\tUsed\tPriority\n"
+
+    def run_with_swaps(self, entry: str, *options: str) -> str:
+        swaps, groups = self.home / "swaps", self.home / "groups"
+        swaps.write_text(self.HEADER + entry)
+        groups.write_text("")
+        # The program keeps the process of the shell, and so its group file.
+        script = (
+            'mount --bind "$1" /proc/swaps && mount --bind "$2" "/proc/$$/cgroup" && shift 2'
+            ' && exec "$@"'
+        )
+        namespace = ("unshare", "--user", "--map-current-user", "--keep-caps", "--mount")
+        result = subprocess.run(
+            [*namespace, "--", "sh", "-c", script, "sh", str(swaps), str(groups), CIFRA, *options],
+            input=b"synthetic\nchanged\n",
+            env=self.environment | {"PATH": os.environ["PATH"]},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=30,
+            check=False,
+        )
+
+        return result.stdout.decode()
+
+    def test_which_commands_warn(self) -> None:
+        self.run_store("init", *self.LOW, text=b"synthetic\n")
+        missing = str(self.home / "missing")
+        rows = (
+            (True, ("init", *self.LOW)),
+            (True, ("import", missing)),
+            (True, ("import", missing, "--dry-run")),
+            (True, ("import", missing, "--verify")),
+            (True, ("export", "--to-service")),
+            (True, ("verify",)),
+            (True, ("recover",)),
+            (True, ("change-password", *self.LOW)),
+            (False, ("verify", "--no-password")),
+            (False, ("unlock",)),
+            (False, ("unlock", "--pam")),
+            (False, ("add-password", "--pam")),
+            (False, ("repair-password",)),
+            (False, ("lock",)),
+            (False, ("status",)),
+        )
+        for warns, options in rows:
+            with self.subTest(options):
+                self.assertNotRegex(self.run_with_swaps("", *options), WARNING)
+                output = self.run_with_swaps("/swapfile\tfile\t4096\t0\t-1\n", *options)
+                # The warning comes before a prompt and each other line.
+                self.assertEqual(WARNING.match(output) is not None, warns, output)
+                self.assertNotIn("mount", output)
+
+
 class InputTest(CommandTest):
     def test_a_password_outside_its_limits_makes_no_store(self) -> None:
         for text in (b"n" * 1025 + b"\n", b"n" * 1025, b"\n", b""):
@@ -849,7 +920,7 @@ class InputTest(CommandTest):
                     shown += os.read(terminal, 1024)
 
         for number, entry in enumerate(entries, start=1):
-            read_until(lambda number=number: shown.count(b": ") == number)
+            read_until(lambda number=number: without_warning(shown.decode()).count(": ") == number)
             os.write(terminal, entry + b"\n")
 
         status = process.wait(timeout=10)
@@ -857,7 +928,7 @@ class InputTest(CommandTest):
         # The terminal shows the typed text again.
         self.assertTrue(termios.tcgetattr(child)[3] & termios.ECHO)
 
-        return status, shown.decode()
+        return status, without_warning(shown.decode())
 
     def test_a_terminal_does_not_show_a_password(self) -> None:
         status, shown = self.type_passwords(b"synthetic", b"synthetik")

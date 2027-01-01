@@ -28,6 +28,7 @@ INTEROP = REPO / "tests" / "interop"
 sys.path.insert(0, str(INTEROP))
 
 from harness import DAEMON, DaemonTest  # noqa: E402
+from swap import without_warning  # noqa: E402
 
 FENCE = re.compile(r"^```(\w*)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 ANY = "..."
@@ -119,7 +120,8 @@ def run(exercises: list[Exercise]) -> list[str]:
                 timeout=TIMEOUT,
             )
 
-        return output.read_text(errors="replace").split(f"\n{END}\n")[:-1]
+        # The chapters leave out the warning, which depends on the system.
+        return without_warning(output.read_text(errors="replace")).split(f"\n{END}\n")[:-1]
 
 
 def check() -> int:

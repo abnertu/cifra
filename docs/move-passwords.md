@@ -6,7 +6,7 @@
 
 Both commands print counts and IDs of items. They print no label, attribute or secret.
 
-Both hold each secret in memory that the system can write to swap. So this page starts them with `systemd-run`, in a scope that gets no swap. The scope needs the user manager of systemd. A secret or a key of `cifra verify`, `cifra recover` and `cifra change-password` can reach swap too ([Threat model](threat-model.md#known-exposures-of-the-design)). Start them in the same way when your swap has no encryption.
+Both hold each secret in memory that can reach swap. So this page starts them with `systemd-run`, in a scope that gets no swap. It needs the user manager of systemd. Without the scope, `cifra` warns on a system with swap. Other commands print [the same warning](threat-model.md#known-exposures-of-the-design).
 
 ## Bring passwords in
 
