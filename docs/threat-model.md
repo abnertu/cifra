@@ -39,6 +39,7 @@ This document states what the finished daemon protects and what it does not. It 
 - The daemon can put back a lost `keys.copy` beside a `keys` that another program replaced. The copy then opens with the password of the last unlock, also when the new `keys` does not.
 - A removed item, and the old value of a changed one, stay in the older files of the collection, also in `.refused.<n>`. The password opens them.
 - After `cifra import`, the old keyring file still has each secret. Its password is the first one of the store, and its key derivation is weaker than that of Cifra ([ADR 0019](adr/0019-open-the-old-keyring-file.md)).
+- A password that a program stores after the switch is only in Cifra until an export. Today `cifra export` accepts only gnome-keyring as its target. A lost store without a backup loses those passwords.
 - `cifra export` holds each secret of the store and of the target in its memory. Its D-Bus library copies each message into buffers that it does not overwrite. The session encryption hides the secret in them, and not the labels and the attributes. This memory can reach swap.
 - `cifra export` cannot prove that its target is gnome-keyring. A program of the same user can own both names and take each secret.
 - Until the gates pass, `cifra import` refuses the files in `.local/share/keyrings` and `.gnome2/keyrings` of the home in the password database. It does not know a keyring at another place, such as another `$XDG_DATA_HOME` or a copy.

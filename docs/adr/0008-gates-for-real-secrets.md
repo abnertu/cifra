@@ -15,7 +15,7 @@ The default build refuses the bus of a login session until each gate has a recor
 3. An instance with synthetic secrets ran for 48 hours of its own running time, on one build and without a fault. It made at least 1000 rounds of calls, 28 kills with a new daemon, 28 runs of `cifra verify` and 4 password changes. At least 14 of the kills came after the daemon began to write an item and before its answer, and at least one of them in each step of a write. At least 2 came in the same way inside a password change. At least 8 others came while a client waited at a prompt. At least 28 times, an unlock ended the wait of a client. Its memory and its descriptors stayed below their limits. A fault starts the count again.
 4. The check with the real lock screen passed 28 times in a row on one commit, each time at the first attempt.
 5. Two security reviews by different model families have no open defect.
-6. The way back to gnome-keyring works in a virtual machine.
+6. After an import and later changes, the export passes its check against gnome-keyring, in the version of nixpkgs.
 7. The threat model and the README are current.
 8. A dry import of a copy of the real file reports no unknown record.
 
@@ -33,11 +33,14 @@ The first version of this ADR asked for 4 weeks and 28 nights. On 2026-12-31, th
 
 A new try is cheap now, so an occasional fault can pass at a later one. The recorded result therefore counts each restart with its cause. Two failures by Cifra stop the switch.
 
-So the way back is a condition of the switch:
+## The way back
 
-- Gate 6 passes before the switch.
-- The old files of gnome-keyring stay untouched for 28 days or more after it.
-- A secret that is stored after the switch is only in Cifra. The old files do not have it, and only an export brings it back. The document for the switch says so.
+Until 2027-01-01, a return to gnome-keyring was a condition of the switch. On that day, the user withdrew this condition:
+
+- Gate 6 now asks only for the export, whose purpose is a later move to another keyring.
+- No programs, scripts or steps for a return belong to Cifra.
+- A secret that is stored after the switch is only in Cifra until an export. The [document for both commands](../move-passwords.md) says so.
+- The import never changes the old file, and no command of Cifra deletes it.
 
 ## Consequences
 
