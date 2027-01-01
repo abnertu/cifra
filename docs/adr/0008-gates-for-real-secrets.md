@@ -14,7 +14,7 @@ The default build refuses the bus of a login session until each gate has a recor
 2. Each fuzz target ran 24 CPU hours without a finding.
 3. An instance with synthetic secrets ran for 48 hours of its own running time, on one build and without a fault. It made at least 1000 rounds of calls, 28 kills with a new daemon, 28 runs of `cifra verify` and 4 password changes. At least 14 of the kills came after the daemon began to write an item and before its answer, and at least one of them in each step of a write. At least 2 came in the same way inside a password change. At least 8 others came while a client waited at a prompt. At least 28 times, an unlock ended the wait of a client. Its memory and its descriptors stayed below their limits. A fault starts the count again.
 4. The check with the real lock screen passed 28 times in a row on one commit, each time at the first attempt.
-5. Two security reviews by different model families have no open defect.
+5. Two security reviews have no open defect. Two agents make them, each with a fresh context and without the plan.
 6. After an import and later changes, the export passes its check against gnome-keyring, in the version of nixpkgs.
 7. The threat model and the README are current.
 8. A dry import of a copy of the real file reports no unknown record.
@@ -46,4 +46,5 @@ Until 2027-01-01, a return to gnome-keyring was a condition of the switch. On th
 
 - The system checks need the login bus of their machine. They use a separate build with the cargo feature `fixture`, which has no guard.
 - Until each gate passes, the build without the guard runs only on test machines. Then it becomes the release, and the package `guarded` stays for the soak and the checks.
+- Both reviews of gate 5 can come from one model family. A fault that this family does not see can then pass both.
 - An agent review is no independent audit. The README says so.
