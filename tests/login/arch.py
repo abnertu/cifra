@@ -40,23 +40,27 @@ RUN printf '{servers}' > /etc/pacman.d/mirrorlist
 RUN pacman -Syu --noconfirm --needed gnome-keyring libsecret sudo && pacman -Scc --noconfirm
 """
 
-# It runs before systemd. dbus-broker needs a machine ID, and finds no user from after the boot.
-# Home Manager links the units into the home in the same way.
-PREPARE = """
+# The account, the programs and the units. Home Manager links the units into the home in the same way.
+SETUP = """
 set -eu
 fixture=$1
-tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
 useradd --create-home --uid 1000 --groups wheel alice
 echo 'alice:alice-Synthetic-1' | chpasswd
-echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/wheel
 ln -s "$fixture"/bin/cifra "$fixture"/bin/cifrad /usr/bin/
-{ echo 'auth requisite pam_unix.so'; cat "$fixture"/share/cifra/pam/lock; } > /etc/pam.d/lock
-cat "$fixture"/share/cifra/pam/passwd > /etc/pam.d/passwd
 cd /home/alice
 units=.config/systemd/user
 setpriv --reuid=1000 --regid=1000 --clear-groups mkdir -p "$units"/sockets.target.wants
 ln -s "$fixture"/lib/systemd/user/cifra.* "$units"/
 ln -s ../cifra.socket "$units"/sockets.target.wants/
+"""
+
+# It runs before systemd. dbus-broker needs a machine ID, and finds no user from after the boot.
+PREPARE = f"""
+{SETUP}
+tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/wheel
+{{ echo 'auth requisite pam_unix.so'; cat "$fixture"/share/cifra/pam/lock; }} > /etc/pam.d/lock
+cat "$fixture"/share/cifra/pam/passwd > /etc/pam.d/passwd
 exec /usr/lib/systemd/systemd
 """
 
@@ -153,22 +157,22 @@ class Container(Vm):
         self.log_in()
 
 
-def build_image() -> None:
+def build_image(name: str, text: str, context: Path, *options: str) -> None:
+    """Build an image on the Arch Linux of `checks/arch.json`."""
     lock = arch_pin.load()
     servers = arch_pin.servers(lock).replace("\n", "\\n")
-    text = CONTAINERFILE.format(image=lock["image"], servers=servers)
-    with tempfile.TemporaryDirectory() as empty:
-        command = ["podman", "build", "--quiet", "--tag", IMAGE, "--file", "-", empty]
-        for is_last in (False, True):
-            try:
-                subprocess.run(command, input=text.encode(), check=True, timeout=BUILD_SECONDS)
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                if is_last:
-                    raise
+    text = text.format(image=lock["image"], servers=servers)
+    command = ["podman", "build", "--quiet", "--tag", name, *options, "--file", "-", str(context)]
+    for is_last in (False, True):
+        try:
+            subprocess.run(command, input=text.encode(), check=True, timeout=BUILD_SECONDS)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if is_last:
+                raise
 
-                print("The image failed. One more try.", file=sys.stderr)
-            else:
-                return
+            print("The image failed. One more try.", file=sys.stderr)
+        else:
+            return
 
 
 @contextmanager
@@ -253,7 +257,9 @@ def update(vm: Container) -> None:
 
 def main() -> None:
     tools = json.loads(Path(sys.argv[1]).read_text())
-    build_image()
+    with tempfile.TemporaryDirectory() as empty:
+        build_image(IMAGE, CONTAINERFILE, Path(empty))
+
     with container(tools["fixture"]) as machine:
         vm = Container(machine, tools)
         login_unlock.run(vm)

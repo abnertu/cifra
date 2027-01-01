@@ -40,7 +40,13 @@ FILES = (
     "tests/interop/harness.py",
     "tests/login/lock_screen.py",
 )
-GREEN = {"Install Nix": "success", "Run the Control": "success", "Run the Check": "success"}
+GREEN = {
+    "Install Nix": "success",
+    "Run the Control": "success",
+    "Run the Check": "success",
+    "Run the Control on Arch": "success",
+    "Run the Check on Arch": "success",
+}
 
 
 class Gates(unittest.TestCase):
@@ -178,6 +184,10 @@ class Gates(unittest.TestCase):
 
     def test_each_other_end_starts_the_row_again(self) -> None:
         skipped = {"Run the Control": "skipped", "Run the Check": "skipped"}
+        skipped_on_arch = {
+            "Run the Control on Arch": "skipped",
+            "Run the Check on Arch": "skipped",
+        }
         rows: tuple[tuple[dict[str, Any], dict[str, str], str], ...] = (
             ({"conclusion": "failure"}, GREEN | {"Run the Check": "failure"}, "cifra"),
             ({"conclusion": "cancelled"}, GREEN | {"Run the Check": "cancelled"}, "cifra"),
@@ -188,8 +198,21 @@ class Gates(unittest.TestCase):
             ),
             (
                 {"conclusion": "failure"},
-                {"Run the Control": "failure", "Run the Check": "skipped"},
+                GREEN | {"Run the Control": "failure", "Run the Check": "skipped"},
                 "harness",
+            ),
+            # Each system has its own proof, and the class `cifra` wins.
+            ({"conclusion": "failure"}, GREEN | {"Run the Check on Arch": "failure"}, "cifra"),
+            ({"conclusion": "failure"}, GREEN | skipped_on_arch, "infrastructure"),
+            (
+                {"conclusion": "failure"},
+                GREEN
+                | {
+                    "Run the Control": "failure",
+                    "Run the Check": "skipped",
+                    "Run the Check on Arch": "failure",
+                },
+                "cifra",
             ),
             ({"conclusion": "failure"}, {"Install Nix": "failure", **skipped}, "infrastructure"),
             ({"conclusion": "cancelled"}, {}, "infrastructure"),

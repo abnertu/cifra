@@ -178,6 +178,17 @@
               ;
           }).archTools;
 
+        # The image sources and the test driver for `just arch-lock`.
+        arch-lock =
+          (import ./nix/login.nix {
+            inherit
+              pkgs
+              guarded
+              fixture
+              soak
+              ;
+          }).archLock;
+
         # The check of the lock screen. The workflow `Check the Lock Screen` runs both parts.
         inherit
           (import ./nix/login.nix {

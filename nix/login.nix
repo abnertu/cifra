@@ -97,6 +97,16 @@ let
       module
     ];
 
+  # The subtests wait for this color, because the lock takes no key before.
+  hyprlockConfig = ''
+    background {
+      color = rgb(102030)
+    }
+    input-field {
+      size = 300, 50
+    }
+  '';
+
   # The real compositor and the real lock screen. tty1 starts them without a password, as on a
   # desktop that begins locked.
   desktop = {
@@ -123,15 +133,7 @@ let
             enabled = false
           }
         '';
-        # The subtests wait for this color, because the lock takes no key before.
-        "lock/hyprlock.conf".text = ''
-          background {
-            color = rgb(102030)
-          }
-          input-field {
-            size = 300, 50
-          }
-        '';
+        "lock/hyprlock.conf".text = hyprlockConfig;
       };
     };
     systemd.services."getty@tty1" = {
@@ -148,22 +150,26 @@ let
       };
     };
   };
+  # The loader of Arch gives `pamtester` the PAM of Arch.
+  archTools =
+    # A build of `guarded` runs its tests, and no subtest on Arch needs it.
+    removeAttrs tools [ "guarded" ] // {
+      fixture = "${fixture}";
+      pamtester = "${pkgs.writeScript "pamtester" ''
+        #!/bin/sh
+        exec /usr/lib/ld-linux-x86-64.so.2 --library-path /usr/lib ${tools.pamtester} "$@"
+      ''}";
+    };
 in
 {
-  # What `just arch-login` takes from Nix. The loader of Arch gives `pamtester` the PAM of Arch.
-  archTools = pkgs.writeText "cifra-arch-tools.json" (
-    builtins.toJSON (
-      # A build of `guarded` runs its tests, and no subtest in the container needs it.
-      removeAttrs tools [ "guarded" ]
-      // {
-        fixture = "${fixture}";
-        pamtester = "${pkgs.writeScript "pamtester" ''
-          #!/bin/sh
-          exec /usr/lib/ld-linux-x86-64.so.2 --library-path /usr/lib ${tools.pamtester} "$@"
-        ''}";
-      }
-    )
-  );
+  # What `just arch-login` takes from Nix.
+  archTools = pkgs.writeText "cifra-arch-tools.json" (builtins.toJSON archTools);
+
+  # What `just arch-lock` takes from Nix.
+  archLock = import ./arch-lock.nix {
+    inherit pkgs hyprlockConfig;
+    tools = archTools;
+  };
 
   checks.login-root = check "login-root" {
     users.users.alice.linger = true;

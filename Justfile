@@ -51,6 +51,18 @@ arch-login:
     tools=$(nix build --no-update-lock-file --no-link --print-out-paths .#arch-tools) && \
         python3 -B tests/login/arch.py "$tools"
 
+# Type passwords into the lock screen in a virtual machine with Arch Linux. It needs podman and /dev/kvm.
+arch-lock:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p ~/.cache/cifra
+    work=$(mktemp -d ~/.cache/cifra/arch-lock-XXXXXX)
+    trap 'rm -rf "$work"' EXIT
+    inputs=$(nix build --no-update-lock-file --no-link --print-out-paths .#arch-lock)
+    for act in build control check; do
+        python3 -B tests/login/arch_lock.py "$act" "$inputs" "$work"
+    done
+
 # Kill the daemon in a write loop and compare its store with a ledger, such as `just soak ~/.cache/soak --seconds 600`. The root must exist. Run it in `nix develop`.
 soak root *options:
     cargo build --release

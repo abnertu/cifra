@@ -7,6 +7,7 @@
 - `just interop NAME` runs one file of `tests/interop/` against a debug build.
 - `just soak ROOT` kills the daemon in a write loop below the directory `ROOT`.
 - `just arch-login` runs the login subtests in an Arch Linux container.
+- `just arch-lock` types passwords into the lock screen of Arch Linux in a virtual machine.
 - `just lab` opens a shell for the exercises of [`docs/learn/`](learn/). `just lab --check` runs each exercise.
 - `just fuzz TARGET` runs one target of `fuzz/fuzz_targets/` until a finding. `just check` runs each target for 60 seconds.
 - `just docs` generates `docs/reference/` from the daemon.
@@ -89,7 +90,13 @@ The check `soak-live` runs the program with a faster clock and with faults from 
 
 `nix build .#lock-control .#lock-check` types passwords into the real hyprlock in Hyprland. tty1 starts the compositor without a password, as on a desktop that begins locked. The control has no line of Cifra, so a failure there is none of Cifra.
 
-The workflow `Check the Lock Screen` runs both. Gate 4 of [ADR 0008](adr/0008-gates-for-real-secrets.md) counts its runs by hand on one commit:
+`just arch-lock` runs the same two parts in a virtual machine with the hyprlock, Hyprland and PAM of Arch Linux. It needs podman and `/dev/kvm`, and no root.
+
+- podman builds the image `localhost/cifra-arch-lock` from `checks/arch.json` and makes a disk from it. The test driver of NixOS starts the disk and types.
+- The machine has no network. It reads the Nix store of the host for the package `fixture`.
+- The disk is in `~/.cache/cifra` during the run. The image stays.
+
+The workflow `Check the Lock Screen` runs both parts on both systems, and a run is green when all four are. Gate 4 of [ADR 0008](adr/0008-gates-for-real-secrets.md) counts its runs by hand on one commit:
 
 1. Start 28 runs with `gh workflow run check-lock-screen.yml --ref BRANCH`. The branch must stay at one commit.
 2. Never run one of them a second time. That starts the row again.

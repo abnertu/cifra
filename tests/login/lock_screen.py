@@ -59,7 +59,8 @@ def unlock(vm: Vm) -> None:
 
 
 def start(vm: Vm) -> None:
-    vm.machine.wait_for_unit(f"user@{ALICE}.service")
+    # `wait_for_unit` fails before the first terminal asks for the unit.
+    vm.machine.wait_until_succeeds(f"systemctl is-active user@{ALICE}.service", timeout=120)
     wait_for_lock(vm)
 
 

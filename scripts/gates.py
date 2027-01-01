@@ -21,12 +21,22 @@ from typing import Any, TypedDict
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = "check-lock-screen.yml"
-CONTROL, CHECK = "Run the Control", "Run the Check"
+# The control and the check on NixOS, and both on Arch Linux. A green run has all four.
+PARTS = (
+    ("Run the Control", "Run the Check"),
+    ("Run the Control on Arch", "Run the Check on Arch"),
+)
 
 # What decides over the programs, their units and their PAM files.
 INPUTS = ("Cargo.lock", "Cargo.toml", "crates", "flake.lock", "flake.nix", "nix")
 SOAK_INPUTS = (*INPUTS, "scripts/soak.py", "scripts/soak_live.py", "tests/interop")
-LOCK_INPUTS = (*INPUTS, f".github/workflows/{WORKFLOW}", "tests/login")
+LOCK_INPUTS = (
+    *INPUTS,
+    f".github/workflows/{WORKFLOW}",
+    "checks/arch.json",
+    "scripts/arch_pin.py",
+    "tests/login",
+)
 
 HOUR = 3600
 NEEDED = {
@@ -130,14 +140,25 @@ def steps(run: Run) -> dict[str, str]:
     return {step["name"]: step["conclusion"] or "" for job in jobs for step in job["steps"]}
 
 
-def classify(found: dict[str, str]) -> str:
-    """The class of a run that is not green. A fault without proof of another class is Cifra's."""
-    if found.get(CONTROL) == "failure":
+def classify_part(control: str, check: str) -> str:
+    """The class of one system in a run that is not green."""
+    if control == "failure":
         return "harness"
 
     # A step that did not begin is skipped, or absent when no runner took the job.
-    if {found.get(CONTROL, "skipped"), found.get(CHECK, "skipped")} == {"skipped"}:
+    if {control, check} == {"skipped"}:
         return "infrastructure"
+
+    return "cifra"
+
+
+def classify(found: dict[str, str]) -> str:
+    """The class of a run that is not green. A fault without proof of another class is Cifra's."""
+    ends = [tuple(found.get(name, "skipped") for name in part) for part in PARTS]
+    classes = {classify_part(*end) for end in ends if end != ("success", "success")}
+    for name in ("cifra", "harness", "infrastructure"):
+        if name in classes:
+            return name
 
     return "cifra"
 
