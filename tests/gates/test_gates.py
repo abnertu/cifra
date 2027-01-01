@@ -68,6 +68,8 @@ class Gates(unittest.TestCase):
             "changes": 4,
             "killed_changes": 2,
             "killed_writes": 14,
+            "killed_waits": 8,
+            "ended_waits": 28,
             "writes": [
                 {"step": step, "is_there": True} for step in ("history", "new file", "rename")
             ],
@@ -220,6 +222,8 @@ class Gates(unittest.TestCase):
             "killed_changes": (1, "killed_changes"),
             "daemons": ([{"seconds": 6 * 3600 - 1}], "the longest life"),
             "killed_writes": (13, "killed_writes"),
+            "killed_waits": (7, "killed_waits"),
+            "ended_waits": (27, "ended_waits"),
             "writes": (self.report["writes"][:2], "no kill in the step `rename`"),
             "settings": ({"speed": 100}, "settings"),
             "commit": ("0" * 40, "the soak ran on"),

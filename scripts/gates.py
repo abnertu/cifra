@@ -37,6 +37,9 @@ NEEDED = {
     "changes": 4,
     "killed_changes": 2,
     "killed_writes": 14,
+    "killed_waits": 8,
+    # Each of the 28 kills needs a new daemon, and its unlock ends the wait of a client.
+    "ended_waits": 28,
 }
 # Where in a write a kill can come. Each step needs one kill.
 STEPS = ("history", "new file", "rename")

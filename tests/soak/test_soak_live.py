@@ -164,7 +164,9 @@ class Soak(unittest.TestCase):
         """
         self.run_until(1, *options)
         self.stop()
-        self.edit(kills=28, killed_writes=14, changes=4, killed_changes=2)
+        self.edit(
+            kills=28, killed_writes=14, killed_waits=8, ended_waits=28, changes=4, killed_changes=2
+        )
         self.run_until(self.ledger()["rounds"] + 2, *options)
 
     def assert_fault(self, name: str, text: str = "") -> dict[str, Any]:
@@ -231,11 +233,22 @@ class Soak(unittest.TestCase):
         writes = [write for write in ledger["writes"] if write["is_there"] is not None]
         self.assertGreaterEqual(ledger["killed_writes"], 5, writes)
         self.assertEqual(len(writes), ledger["killed_writes"])
+        # Each other kill comes while a client waits at a prompt.
+        self.assertGreaterEqual(ledger["killed_waits"], 4)
+        # The unlock after each start ends the wait of another client.
+        self.assertGreaterEqual(ledger["ended_waits"], 12)
         found = {(write["step"], write["is_there"]) for write in writes}
         # A change is there from its rename on.
         self.assertLessEqual({("history", False), ("rename", True)}, found)
         self.assertNotIn(("rename", False), found)
         self.assertIn("new file", {step for step, _ in found})
+
+    def test_an_unlock_that_ends_no_wait(self) -> None:
+        """A daemon that gives no prompt for a locked keyring adds nothing to the count."""
+        self.start_changed('soak_live.Live.wait_at_prompt = lambda self, client: "/"')
+        self.wait(lambda ledger: ledger["rounds"] >= 1)
+        self.stop()
+        self.assertEqual(self.ledger()["ended_waits"], 0)
 
     def test_the_evidence_of_a_lost_creation(self) -> None:
         self.run_until(1)
@@ -342,6 +355,7 @@ soak_live.Live.unlock = slow_unlock
         self.run_until(2)
         self.stop()
         full: dict[str, Any] = {"kills": 27, "killed_writes": 13, "changes": 3, "killed_changes": 1}
+        full |= {"killed_waits": 8, "ended_waits": 27}
         full["writes"] = [
             {"item": 0, "seconds": 0, "step": step, "change": None, "is_there": True}
             for step in ("history", "new file", "rename")
@@ -480,7 +494,8 @@ soak_live.Live.unlock = slow_unlock
         """No act follows the last change of the password, and its loss is a fault."""
         self.run_until(1)
         self.stop()
-        full = {"kills": 28, "killed_writes": 14, "changes": 3, "killed_changes": 1}
+        full = {"kills": 28, "killed_writes": 14, "killed_waits": 8, "changes": 3}
+        full |= {"killed_changes": 1, "ended_waits": 28}
         writes = [
             {"item": 0, "seconds": 0, "step": step, "change": None, "is_there": True}
             for step in ("history", "new file", "rename")
@@ -497,6 +512,21 @@ def lose(self):
 soak_live.Live.change_password = lose
 """)
         self.assert_fault("cifra", "item")
+
+    def test_a_wait_that_never_ends(self) -> None:
+        self.run_until(1, "--patience", "4")
+        self.stop()
+        # The client asks for its prompt and never begins to wait, so the daemon has nobody to tell.
+        self.start_changed(
+            """
+def ask(self, client):
+    return client.service("Unlock", "ao", [soak_live.LOGIN])[1]
+soak_live.Live.wait_at_prompt = ask
+""",
+            "--patience",
+            "4",
+        )
+        self.assert_first_fault("cifra", "the unlock ended no wait")
 
     def test_a_password_that_never_arrives(self) -> None:
         self.run_until(1, "--patience", "4")
@@ -616,7 +646,8 @@ soak_live.Live.change_password = lose
     def test_the_memory_of_a_new_password(self) -> None:
         self.run_until(1)
         self.stop()
-        kills = {"kills": 28, "killed_writes": 14, "killed_changes": 2}
+        kills = {"kills": 28, "killed_writes": 14, "killed_waits": 8, "killed_changes": 2}
+        kills["ended_waits"] = 28
         self.jump(PASSWORD - 40 * 60, changes=0, **kills)
         # A new password takes 128 KiB with this cost, and 512 KiB with the usual one.
         self.start_changed("soak_live.MOST_GROWTH_KIB = 64; soak_live.STEPS = ()")

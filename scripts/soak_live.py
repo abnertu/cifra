@@ -35,7 +35,9 @@ from typing import Any, ClassVar
 from gates import DAEMON_SECONDS, NEEDED, SETTINGS, STEPS
 from soak import (
     GONE,
+    LOGIN,
     NEW_FILE,
+    SECRET,
     Client,
     DifferenceError,
     Entry,
@@ -135,6 +137,10 @@ class State:
     killed_changes: int = 0
     # The kills after the daemon began to write a change and before its answer.
     killed_writes: int = 0
+    # The kills while a client waited at a prompt.
+    killed_waits: int = 0
+    # The waits of a client that an unlock ended.
+    ended_waits: int = 0
     # One line for each of them: the step, the change, and whether it was there after the kill.
     writes: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     slow: list[str] = field(default_factory=list[str])
@@ -275,6 +281,7 @@ class Live(Run):
         self.peak = 0
         # How the last command ended.
         self.status: int | None = None
+        self.output = b""
         # Whether an error now is one of a call to Cifra or of a comparison.
         self.is_calling = False
 
@@ -335,7 +342,7 @@ class Live(Run):
             timeout=self.patience,
             check=False,
         )
-        self.status = result.returncode
+        self.status, self.output = result.returncode, result.stdout
         if self.status == NO_ANSWER:
             raise TimeoutError
 
@@ -388,9 +395,43 @@ class Live(Run):
             process = self.process
             self.patient("start", lambda: self.wait_for(process, client))
 
-        self.patient("unlock", self.open)
-        self.patient("status", lambda: self.require("status"))
+        self.patient("unlock", self.open_for_a_client)
+        self.patient("status", self.require_no_wait)
         self.patient("compare", self.compare)
+
+    def wait_at_prompt(self, client: Client) -> str:
+        """Let a client wait for the keyring, and return its prompt. An open keyring has none."""
+        prompt = client.service("Unlock", "ao", [LOGIN])[1]
+        if prompt != "/":
+            client.call(prompt, f"{SECRET}.Prompt", "Prompt", "s", "")
+
+        return prompt
+
+    def open_for_a_client(self) -> None:
+        """Open the keyring while a client waits for it. The unlock must end the wait."""
+        with self.client() as client, client.signals("Prompt", "Completed") as completed:
+            prompt = self.wait_at_prompt(client)
+            self.open()
+            if prompt == "/":
+                # A try before this one opened the keyring, and its answer came too late. This adds
+                # nothing to the count, so a daemon that never gives a prompt does not reach it.
+                return
+
+            try:
+                found = client.next_signal(completed, self.patience)
+            except TimeoutError as error:
+                raise DifferenceError("the unlock ended no wait of a client") from error
+
+            if found != (prompt, (False, ("ao", [LOGIN]))):
+                raise DifferenceError(f"the wait of a client ended with {found}")
+
+        self.state.ended_waits += 1
+
+    def require_no_wait(self) -> None:
+        """No prompt stays after an unlock."""
+        self.require("status")
+        if b"prompts: 0 waiting" not in self.output.splitlines():
+            raise DifferenceError(f"a prompt still waits: {self.output.decode()}")
 
     def open(self) -> None:
         """Open the keyring with the password of the ledger, and settle a change that was open."""
@@ -542,17 +583,39 @@ class Live(Run):
         state = self.state
         self.patient("verify", lambda: self.require("verify"))
         state.verifies += 1
-        if {"kills", "killed_writes", "steps"} & set(state.lacks()):
+        if {"kills", "killed_writes", "killed_waits", "ended_waits", "steps"} & set(state.lacks()):
             # At least each second kill comes inside a write.
             if state.killed_writes * 2 <= state.kills:
                 self.patient("kill in a write", self.kill_in_a_write)
+                self.start()
             else:
-                self.kill()
+                self.kill_in_a_wait()
 
-            self.start()
             state.kills += 1
 
         self.save()
+
+    def kill_in_a_wait(self) -> None:
+        """Kill the daemon while a client waits for the keyring, and start a new one.
+
+        The client still listens on the path of its prompt. The unlock of the new daemon ends the wait
+        of another client, and this one must not hear of it.
+        """
+        with self.client() as client, client.signals("Prompt", "Completed") as completed:
+
+            def wait() -> None:
+                self.command("lock")
+                self.wait_at_prompt(client)
+
+            self.patient("wait", wait)
+            self.kill()
+            self.start()
+            # The answer of the bus comes after each signal before it.
+            self.owner(client)
+            if completed:
+                raise DifferenceError("a client heard of the prompt of another one")
+
+        self.state.killed_waits += 1
 
     def kill_in_a_write(self) -> None:
         """Send a change, and kill the daemon in one step of its write."""

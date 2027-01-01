@@ -74,6 +74,16 @@ def control(vm: Vm) -> None:
         unlock(vm)
 
 
+def start_lookup(vm: Vm, number: int) -> str:
+    """Start a program that needs the closed keyring, and return the file with its output."""
+    file = "/tmp/lookup"
+    command = vm.as_alice("secret-tool", "lookup", "number", str(number))
+    vm.succeed(f"rm -f {file}")
+    vm.succeed(f"({command} > {file}.new 2>&1; mv {file}.new {file}) > /dev/null 2>&1 &")
+
+    return file
+
+
 def is_open(vm: Vm) -> bool:
     return vm.report().get("login.collection", "").startswith("open")
 
@@ -108,6 +118,13 @@ def run(vm: Vm) -> None:
         vm.machine.start()
         start(vm)
         check(not is_open(vm), vm.report())
+        # A program that starts before the first unlock waits for the typed password.
+        file = start_lookup(vm, 1)
+        vm.wait_for_report(lambda report: report.get("prompts") == "1 waiting")
+        refuse(vm)
+        vm.succeed(f"test ! -e {file}")
         unlock(vm)
         check(is_open(vm), vm.report())
+        found = vm.machine.wait_until_succeeds(f"cat {file}", timeout=30).strip()
+        check(found == "secret-1", found, vm.report())
         check_item(vm, 1)

@@ -232,9 +232,9 @@ class Client:
         with self.connection.filter(rule, queue=queue) as found:
             yield found
 
-    def next_signal(self, queue: deque[Any]) -> tuple[str, tuple[Any, ...]]:
+    def next_signal(self, queue: deque[Any], timeout: float = 5) -> tuple[str, tuple[Any, ...]]:
         """The path and the body of the next signal."""
-        message = self.connection.recv_until_filtered(queue, timeout=5)
+        message = self.connection.recv_until_filtered(queue, timeout=timeout)
 
         return message.header.fields[HeaderFields.path], message.body
 
