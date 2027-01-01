@@ -1,0 +1,76 @@
+name: Fuzz Each Target
+
+# Gate 2 of ADR 0008. A run takes more than 200 CPU hours, so it starts by hand only.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  list_targets:
+    name: List the Fuzz Targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - name: Check Out Source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: List the Targets
+        id: list
+        run: |
+          python3 -c '
+          import json, tomllib
+
+          with open("fuzz/Cargo.toml", "rb") as file:
+              names = [target["name"] for target in tomllib.load(file)["bin"]]
+
+          print("targets=" + json.dumps(names))
+          ' | tee --append "$GITHUB_OUTPUT"
+
+  fuzz_target:
+    name: Fuzz ${{ matrix.target }} in Run ${{ matrix.run.name }}
+    needs: list_targets
+    runs-on: ubuntu-24.04
+    # 4 processes need a little more than 3 hours for 12.5 hours of CPU time.
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.list_targets.outputs.targets) }}
+        # The first two runs give the 24 hours of the gate. AddressSanitizer reserves terabytes of
+        # addresses, so the third one has no limit for them.
+        run:
+          - {name: 1, package: fuzz-targets, seed: 1, kibibytes: 4194304}
+          - {name: 2, package: fuzz-targets, seed: 5, kibibytes: 4194304}
+          - {name: address, package: fuzz-targets-address, seed: 9, kibibytes: unlimited}
+    steps:
+      - name: Check Out Source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@b85815f71a6de0ddee80b8a80a98d43f4bcc66c7 # v31
+
+      - name: Build the Targets
+        run: nix build --no-update-lock-file --print-build-logs ".#${{ matrix.run.package }}"
+
+      - name: Fuzz the Target
+        run: |
+          ulimit -v ${{ matrix.run.kibibytes }}
+          python3 scripts/fuzz_time.py "result/bin/${{ matrix.target }}" \
+            --hours 12.5 --processes 4 --seed ${{ matrix.run.seed }} --output output
+
+      - name: Keep the Finding
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: finding-${{ matrix.target }}-${{ matrix.run.name }}
+          path: |
+            output
+            !output/corpus

@@ -95,6 +95,17 @@ The workflow `Check the Lock Screen` runs both. Gate 4 of [ADR 0008](adr/0008-ga
 2. Never run one of them a second time. That starts the row again.
 3. Run `python3 scripts/gates.py --commit COMMIT --soak REPORT`. It prints both counts, and each fault with its class.
 
+## The long fuzz run
+
+The workflow `Fuzz Each Target` is gate 2 of [ADR 0008](adr/0008-gates-for-real-secrets.md). Start it with `gh workflow run fuzz-each-target.yml --ref BRANCH`.
+
+- It starts by hand only, because a run takes 225 CPU hours. For each push and pull request, the check `fuzz-smoke` in `Validate` runs each target for 60 seconds.
+- Each target has three jobs with 12.5 CPU hours each. The first two give the 24 hours of the gate. The third one runs a build with AddressSanitizer.
+- `scripts/fuzz_time.py` runs four processes with one corpus and a seed for each. It ends them when the kernel counted the time. It fails when a process ends by itself.
+- An input with more than 30 seconds or 2 GiB of memory is a finding. Without the sanitizer, a process also has a limit of 4 GiB of addresses.
+- After a failure, the artifact `finding-TARGET-RUN` has the input and the logs. Each input is synthetic.
+- No run finds a wrong length in a call of libsodium, because that library has no instrumentation. AddressSanitizer did not report a buffer of `seal` that was one byte short. The check `crypto-memcheck` looks for such a fault.
+
 ## The real clients
 
 `nix build .#client-check` runs the real clients in a machine with Hyprland and hyprlock. Each client stores a secret, the machine restarts, the clients start, and the script types the password. [The clients](clients.md) has the results.

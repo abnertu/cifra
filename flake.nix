@@ -193,6 +193,32 @@
           lock-check
           ;
 
+        # The built fuzz targets, for `fuzz-smoke` and the workflow `Fuzz Each Target`.
+        fuzz-targets = guarded.overrideAttrs (old: {
+          pname = "cifra-fuzz-targets";
+          nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-fuzz ];
+          # The instrumentation is an unstable option of the stable compiler.
+          RUSTC_BOOTSTRAP = 1;
+          sanitizer = "none";
+          buildPhase = ''
+            cargo fuzz build --sanitizer "$sanitizer"
+          '';
+          doCheck = false;
+          installPhase = ''
+            for target in $(cargo fuzz list); do
+              install -D -t $out/bin target/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/release/$target
+            done
+          '';
+        });
+
+        # The same with AddressSanitizer. The Rust of nixpkgs comes without its runtime, and clang has it.
+        fuzz-targets-address = fuzz-targets.overrideAttrs (old: {
+          pname = "cifra-fuzz-targets-address";
+          nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.rustc.llvmPackages.clang ];
+          RUSTFLAGS = "-Zexternal-clangrt -Clinker=clang -Clink-arg=-fsanitize=address";
+          sanitizer = "address";
+        });
+
         # The example program that fills a store for the interop tests. It is no part of the package.
         synthetic = guarded.overrideAttrs {
           pname = "cifra-synthetic";
@@ -281,39 +307,30 @@
           # Each fuzz target for a short time, all at once. A runner of GitHub has four cores for the
           # six targets. The gates of ADR 0008 ask for a long run. The limit of 2 GiB finds a length of
           # an input that reserves memory.
-          fuzz-smoke = guarded.overrideAttrs (old: {
-            pname = "cifra-fuzz-smoke";
-            nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-fuzz ];
-            # The instrumentation is an unstable option of the stable compiler.
-            RUSTC_BOOTSTRAP = 1;
-            buildPhase = ''
-              targets=$(cargo fuzz list)
-              test -n "$targets"
-              # The runs start at the same time, so no run may wait for a build.
-              cargo fuzz build --sanitizer none
-              declare -A runs
-              ulimit -v 2097152
-              for target in $targets; do
-                cargo fuzz run --sanitizer none "$target" -- -max_total_time=60 -seed=1 \
-                  > "$target.log" 2>&1 &
-                runs[$target]=$!
-              done
+          fuzz-smoke = pkgs.runCommand "cifra-fuzz-smoke" { } ''
+            declare -A runs
+            ulimit -v 2097152
+            for program in ${self.packages.${pkgs.stdenv.hostPlatform.system}.fuzz-targets}/bin/*; do
+              target=$(basename "$program")
+              mkdir "$target"
+              "$program" -max_total_time=60 -seed=1 "$target" > "$target.log" 2>&1 &
+              runs[$target]=$!
+            done
 
-              failed=
-              for target in $targets; do
-                wait "''${runs[$target]}" || failed+=" $target"
-                echo "=== $target"
-                cat "$target.log"
-              done
+            failed=
+            for target in "''${!runs[@]}"; do
+              wait "''${runs[$target]}" || failed+=" $target"
+              echo "=== $target"
+              cat "$target.log"
+            done
 
-              if test -n "$failed"; then
-                echo "A finding in:$failed" >&2
-                exit 1
-              fi
-            '';
-            doCheck = false;
-            installPhase = ''touch "$out"'';
-          });
+            if test -n "$failed"; then
+              echo "A finding in:$failed" >&2
+              exit 1
+            fi
+
+            touch "$out"
+          '';
 
           # No compiler sees a buffer that is too short for a call of libsodium.
           crypto-memcheck = guarded.overrideAttrs (old: {
@@ -425,6 +442,7 @@
               ''
                 python -B ${self}/tests/gates/test_gates.py --verbose
                 python -B ${self}/tests/gates/test_arch_pin.py --verbose
+                python -B ${self}/tests/gates/test_fuzz_time.py --verbose
                 touch "$out"
               '';
 
