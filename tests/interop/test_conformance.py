@@ -487,6 +487,8 @@ class HostileInputTest(DaemonTest):
         item = self.client.create(session, "a", {"n": "1"}, stored)
         foreign = self.connect().open_session()
         path, iv, value, kind = sealed.seal(stored)
+        # Without the block of its padding, this value ends with a zero. That is no padding for any key.
+        _path, zero_iv, zeros, _kind = sealed.seal(bytes(16))
 
         def set_secret(secret: tuple[object, ...]) -> None:
             self.client.item(item, "SetSecret", "(oayays)", secret)
@@ -511,7 +513,7 @@ class HostileInputTest(DaemonTest):
             ("no IV", (path, b"", value, kind)),
             ("a cut block", (path, iv, value[:-1], kind)),
             ("no block", (path, iv, b"", kind)),
-            ("a padding fault", (path, iv, bytes(len(value)), kind)),
+            ("a padding fault", (path, zero_iv, zeros[:16], kind)),
             ("a parameter in a plain session", (session.path, iv, stored, kind)),
         ):
             with self.subTest(name), self.refused(INVALID_ARGS):
